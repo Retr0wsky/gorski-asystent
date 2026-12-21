@@ -6,12 +6,19 @@ import { chainJoin, haversine, lineLength, pointInRings, sample, simplify, stitc
 
 // Kilka publicznych serwerów Overpass – gdy jeden jest przeciążony (502/504/429), próbujemy następnego
 const OVERPASS = [
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-let preferred = 0; // ostatnio działający serwer idzie pierwszy
+// ostatnio działający serwer idzie pierwszy (zapamiętany między uruchomieniami)
+let preferred = (() => {
+  try {
+    return Math.min(OVERPASS.length - 1, Math.max(0, +(localStorage.getItem('ga-overpass') || 0)));
+  } catch {
+    return 0;
+  }
+})();
 
 const DAY = 86400000;
 
@@ -46,7 +53,7 @@ async function overpassNow(query: string): Promise<any> {
     for (let k = 0; k < OVERPASS.length; k++) {
       const i = (preferred + k) % OVERPASS.length;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 45000);
+      const timer = setTimeout(() => ctrl.abort(), k === 0 && round === 0 ? 45000 : 25000);
       try {
         const r = await fetch(OVERPASS[i], {
           method: 'POST',
@@ -58,6 +65,11 @@ async function overpassNow(query: string): Promise<any> {
         const j = await r.json();
         if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark) && !j.elements?.length) throw new Error(j.remark);
         preferred = i;
+        try {
+          localStorage.setItem('ga-overpass', String(i));
+        } catch {
+          /* */
+        }
         return j;
       } catch (e) {
         lastErr = e;
