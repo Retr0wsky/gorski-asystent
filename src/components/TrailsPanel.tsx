@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCalmStore } from '../store/calm';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { originOf, useStore } from '../store/store';
 import { trailStat, poisNearLine, poisNearPoint, osmLink, mapsLink, type TrailStat } from '../lib/stats';
 import { fmtDuration, fmtKm, sample } from '../lib/geo';
-import WeatherCard from './WeatherCard';
+const WeatherCard = lazy(() => import('./WeatherCard'));
 import OfflineButton from './OfflineButton';
 import { DIFF_LABEL, type Difficulty } from '../lib/osm';
 import { feeLabel } from '../data/parks';
@@ -13,7 +14,7 @@ import { invalidateSharedHistory } from '../lib/share';
 type Sort = 'near' | 'short' | 'long' | 'easy';
 
 export default function TrailsPanel() {
-  const s = useStore();
+  const s = useCalmStore();
   const origin = originOf(s);
   const [sort, setSort] = useState<Sort>('near');
   const [q, setQ] = useState('');
@@ -112,13 +113,14 @@ export default function TrailsPanel() {
           </li>
         ))}
       </ul>
+      {list.length > 0 && s.dataInfo && <p className="hint">{s.dataInfo} (odświeżane co noc).</p>}
       {list.length > 0 && <p className="hint">Czas przejścia liczony wg normy 4 km/h + 300 m/h podejścia. „~” = jeszcze bez profilu wysokości.</p>}
     </div>
   );
 }
 
 function TrailDetail({ st }: { st: TrailStat }) {
-  const s = useStore();
+  const s = useCalmStore();
   const t = st.trail;
   const [reverse, setReverse] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -173,7 +175,9 @@ function TrailDetail({ st }: { st: TrailStat }) {
       </div>
       {st.profile && <ElevationChart elev={st.profile.elev} dist={st.profile.dist} color={t.color} />}
 
-      <WeatherCard point={topPoint} maxElev={st.profile?.max} minutes={st.minutes} regionId={s.regionId} />
+      <Suspense fallback={<p className="muted">Wczytuję pogodę…</p>}>
+        <WeatherCard point={topPoint} maxElev={st.profile?.max} minutes={st.minutes} regionId={s.regionId} />
+      </Suspense>
 
       <section className="box">
         <h3>Opłaty</h3>

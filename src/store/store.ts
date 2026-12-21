@@ -5,7 +5,7 @@ import { db, uid, type Visit } from '../lib/db';
 import { bboxAround, haversine, lineLength, project, simplify, type LatLon, type Line } from '../lib/geo';
 import type { Fix } from '../lib/gps';
 import { walkRoute, type Approach } from '../lib/route';
-import { setOverpassStatus, estimateMinutes, loadParks, loadPois, loadProfile, loadTrails, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
+import { setOverpassStatus, estimateMinutes, areaKey, loadAreaData, loadPois, loadProfile, loadProfiles, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
 
 export type Mode = 'live' | 'plan' | 'viewer';
 export type Tab = 'trails' | 'food' | 'sights' | 'start' | 'history' | 'share';
@@ -73,6 +73,11 @@ interface State {
   setPicking: (b: boolean) => void;
   /** dodatkowa warstwa na mapie (np. trasa z historii) */
   overlay: { lines: Line[]; track?: Line; color?: string; label: string } | null;
+  /** dla jakiego obszaru wczytano parkingi i noclegi */
+  startPoisFor: string | null;
+  ensureStartPois: () => Promise<void>;
+  /** informacja o źródle danych */
+  dataInfo: string | null;
   /** dojście od punktu startowego do wybranego szlaku */
   approach: (Approach & { key: string }) | null;
   loadApproach: (trailId: string) => Promise<void>;
@@ -135,6 +140,8 @@ export const useStore = create<State>()(
       overlay: null,
       setOverlay: (overlay) => set({ overlay }),
       approach: null,
+      startPoisFor: null,
+      dataInfo: null,
       loadApproach: async (trailId) => {
         const s = get();
         const t = s.trails.find((x) => x.id === trailId);
@@ -215,40 +222,59 @@ export const useStore = create<State>()(
         }
         if (!force && s.area && JSON.stringify(s.area) === JSON.stringify(area)) return;
         const seq = ++loadSeq;
-        set({ area, loading: 'Wczytuję parki narodowe…', error: null });
+        set({ area, loading: 'Wczytuję dane…', error: null, startPoisFor: null });
         try {
-          const parks = await loadParks(area).catch(() => [] as ParkArea[]);
+          const d = await loadAreaData(area, s.start?.kind === 'region' ? s.regionId : null, (msg) => seq === loadSeq && set({ loading: msg }));
           if (seq !== loadSeq) return;
-          set({ parks, loading: 'Wczytuję szlaki…' });
-          const trails = await loadTrails(area, parks);
-          if (seq !== loadSeq) return;
-          set({ trails, loading: 'Wczytuję schroniska, knajpy i atrakcje…' });
-          const pois = await loadPois(area).catch(() => {
-            set({ error: 'Nie udało się wczytać knajp i atrakcji (serwer map przeciążony). Ponowię za chwilę…' });
-            // automatyczna ponowna próba za 20 s
-            setTimeout(() => {
-              if (seq !== loadSeq) return;
-              loadPois(area)
-                .then((p) => seq === loadSeq && set({ pois: p, error: null }))
-                .catch(() => seq === loadSeq && set({ error: 'Nie udało się wczytać knajp i atrakcji. Kliknij „Ponów”.' }));
-            }, 20000);
-            return [] as Poi[];
-          });
-          if (seq !== loadSeq) return;
-          set({ pois, loading: null });
-          // profile wysokości dla najbliższych szlaków w tle
+          set({ parks: d.parks, trails: d.trails, dataInfo: d.source === 'pliki' ? `Dane szlaków z ${d.builtAt?.slice(0, 10)}` : null });
+          if (d.complete) {
+            set({ pois: d.pois, loading: null, startPoisFor: areaKey(area) });
+          } else {
+            set({ loading: 'Wczytuję schroniska, knajpy i atrakcje…' });
+            const pois = await loadPois(area, 'main').catch(() => {
+              set({ error: 'Nie udało się wczytać knajp i atrakcji (serwer map przeciążony). Ponowię za chwilę…' });
+              setTimeout(() => {
+                if (seq !== loadSeq) return;
+                loadPois(area, 'main')
+                  .then((p) => seq === loadSeq && set({ pois: [...p, ...get().pois.filter((x) => x.group === 'parking' || x.group === 'stay')], error: null }))
+                  .catch(() => seq === loadSeq && set({ error: 'Nie udało się wczytać knajp i atrakcji. Kliknij „Ponów”.' }));
+              }, 20000);
+              return [] as Poi[];
+            });
+            if (seq !== loadSeq) return;
+            set({ pois, loading: null });
+            if (get().tab === 'start' || get().selectedTrailId) get().ensureStartPois();
+          }
+          // profile wysokości 10 najbliższych szlaków – zbiorczo, w tle
           const o = originOf(get()) ?? area.center;
-          const near = trails
+          const near = d.trails
             .map((t) => ({ t, d: project(o, t.main).dist }))
             .sort((a, b) => a.d - b.d)
-            .slice(0, 10);
-          for (const { t } of near) {
-            if (seq !== loadSeq) break;
-            await get().ensureProfile(t.id);
+            .slice(0, 10)
+            .map((x) => x.t)
+            .filter((t) => !get().profiles[t.id]);
+          if (near.length) {
+            const prof = await loadProfiles(near);
+            if (seq === loadSeq) set({ profiles: { ...get().profiles, ...prof } });
           }
         } catch (e) {
           if (seq !== loadSeq) return;
-          set({ loading: null, error: navigator.onLine ? 'Serwery map są teraz przeciążone. Spróbuj ponownie za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
+          set({ loading: null, error: navigator.onLine ? 'Serwery map na żywo nie odpowiadają. W górach aplikacja korzysta z gotowych danych pasm – wybierz pasmo w trybie Planowanie albo spróbuj za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
+        }
+      },
+
+      /** Parkingi i noclegi – dopiero gdy potrzebne (zakładka Start, szczegóły szlaku) */
+      ensureStartPois: async () => {
+        const a = get().area;
+        if (!a) return;
+        const key = areaKey(a);
+        if (get().startPoisFor === key) return;
+        set({ startPoisFor: key });
+        try {
+          const extra = await loadPois(a, 'start');
+          if (get().area && areaKey(get().area!) === key) set({ pois: [...get().pois.filter((p) => p.group !== 'parking' && p.group !== 'stay'), ...extra] });
+        } catch {
+          if (get().startPoisFor === key) set({ startPoisFor: null });
         }
       },
 
@@ -267,6 +293,7 @@ export const useStore = create<State>()(
       selectTrail: (id, focus = true) => {
         set({ selectedTrailId: id, selectedPoiId: null });
         if (id) {
+          get().ensureStartPois();
           get().ensureProfile(id);
           if (focus) {
             const t = get().trails.find((x) => x.id === id);
@@ -282,7 +309,10 @@ export const useStore = create<State>()(
         const p = get().pois.find((x) => x.id === id);
         if (p && focus) get().setFocus(p.lat, p.lon, 16);
       },
-      setTab: (tab) => set({ tab }),
+      setTab: (tab) => {
+        set({ tab });
+        if (tab === 'start') get().ensureStartPois();
+      },
       setMapBig: (mapBig) => set({ mapBig }),
       setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
       setFocus: (lat, lon, zoom) => set({ focus: { lat, lon, zoom, t: Date.now() } }),

@@ -29,7 +29,7 @@ export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) =
           backgroundMessage: 'Postęp i pozycja liczą się także przy zgaszonym ekranie.',
           requestPermissions: true,
           stale: false,
-          distanceFilter: 5,
+          distanceFilter: 8,
         },
         (loc, err) => {
           if (err) {
@@ -59,7 +59,8 @@ export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) =
           return () => {};
         }
       }
-      const id = await Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 3000 }, (pos, err) => {
+      // poza przejściem wystarczy odczyt co ~10 s (oszczędza baterię)
+      const id = await Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 10000, interval: 10000, minimumUpdateInterval: 5000 }, (pos, err) => {
         if (err || !pos) return onError(err?.message || 'Brak sygnału GPS');
         onFix({
           lat: pos.coords.latitude,
@@ -95,7 +96,7 @@ export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) =
         ts: pos.timestamp,
       }),
     (err) => onError(err.code === 1 ? 'Przeglądarka nie ma dostępu do lokalizacji.' : 'Brak sygnału GPS – spróbuj na zewnątrz.'),
-    { enableHighAccuracy: true, timeout: 20000, maximumAge: 3000 },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: background ? 3000 : 15000 },
   );
   return () => navigator.geolocation.clearWatch(id);
 }

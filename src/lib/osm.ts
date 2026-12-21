@@ -1,8 +1,27 @@
-// Pobieranie danych z OpenStreetMap (Overpass), wysokości (Open-Meteo), opisów (Wikipedia) i wyszukiwanie adresów (Nominatim)
+// Pobieranie danych: gotowe pliki pasm (GitHub Pages, odświeżane co noc) → zapas: Overpass na żywo.
+// Do tego wysokości (Open-Meteo), opisy (Wikipedia) i wyszukiwarka adresów (Nominatim).
 import { cached } from './db';
-import { type BBox } from '../data/regions';
-import { feeForParkName, type ParkFee } from '../data/parks';
-import { chainJoin, haversine, lineLength, pointInRings, sample, simplify, stitch, type LatLon, type Line } from './geo';
+import { regionById, REGIONS } from '../data/regions';
+import { haversine, project, sample, type LatLon } from './geo';
+import { isNative } from './gps';
+import {
+  assignParks,
+  hydrate,
+  parseParks,
+  parsePois,
+  parseTrails,
+  qParks,
+  qPois,
+  qTrails,
+  withFees,
+  type BBox,
+  type ParkArea,
+  type Poi,
+  type RegionData,
+  type Trail,
+} from './parse';
+
+export type { Trail, Poi, PoiGroup, ParkArea } from './parse';
 
 // Kilka publicznych serwerów Overpass – gdy jeden jest przeciążony (502/504/429), próbujemy następnego
 const OVERPASS = [
@@ -24,7 +43,7 @@ const DAY = 86400000;
 
 export interface Area {
   kind: 'bbox' | 'around';
-  bbox: BBox; // zawsze wyliczony (dla around: obrys koła)
+  bbox: BBox;
   center: LatLon;
   radiusM?: number;
 }
@@ -33,8 +52,7 @@ function areaFilter(a: Area) {
   if (a.kind === 'around') return `(around:${Math.round(a.radiusM!)},${a.center[0].toFixed(5)},${a.center[1].toFixed(5)})`;
   return `(${a.bbox.map((v) => v.toFixed(4)).join(',')})`;
 }
-const bboxStr = (b: BBox) => b.map((v) => v.toFixed(4)).join(',');
-export const areaKey = (a: Area) => (a.kind === 'around' ? `a:${a.center.map((v) => v.toFixed(3)).join(',')}:${Math.round(a.radiusM! / 500)}` : `b:${bboxStr(a.bbox)}`);
+export const areaKey = (a: Area) => (a.kind === 'around' ? `a:${a.center.map((v) => v.toFixed(3)).join(',')}:${Math.round(a.radiusM! / 500)}` : `b:${a.bbox.map((v) => v.toFixed(4)).join(',')}`);
 
 /** Zapytania idą po kolei (serwery limitują równoległe zapytania z jednego adresu) */
 let queue: Promise<unknown> = Promise.resolve();
@@ -102,159 +120,101 @@ async function overpassNow(query: string): Promise<any> {
   throw lastErr ?? new Error('Brak połączenia z serwerem map');
 }
 
-// ——————————————————— SZLAKI ———————————————————
+// ——————————————————— GOTOWE DANE PASM ———————————————————
 
-export interface Trail {
-  id: string;
-  name: string;
-  ref?: string;
-  color: string;
-  colorName: string;
-  from?: string;
-  to?: string;
-  network?: string;
-  lines: Line[];
-  main: Line;
-  lengthM: number;
-  totalKm?: number;
-  clipped: boolean;
-  sac: number; // 0 = brak danych, 1..6 skala SAC
-  parks: string[]; // nazwy parków (match) z tabeli opłat
-  description?: string;
-  website?: string;
-  roundtrip: boolean;
+/** Gdzie leżą pliki danych: na stronie WWW obok aplikacji; w aplikacji Android – pod adresem strony */
+function dataBase(): string | null {
+  if (isNative()) {
+    const web = (import.meta.env.VITE_WEB_URL as string | undefined)?.trim();
+    return web ? web.replace(/\/?$/, '/') + 'data/' : null;
+  }
+  return new URL('./data/', document.baseURI).href;
 }
 
-const COLORS: Record<string, [string, string]> = {
-  red: ['#d7261e', 'czerwony'],
-  blue: ['#1d5fc4', 'niebieski'],
-  green: ['#21893c', 'zielony'],
-  yellow: ['#e2ad00', 'żółty'],
-  black: ['#1b1b1b', 'czarny'],
-  orange: ['#ef7d16', 'pomarańczowy'],
-  purple: ['#7e3fb0', 'fioletowy'],
-  brown: ['#8a5a2b', 'brązowy'],
-  white: ['#9aa3a8', 'biały'],
-};
-
-function trailColor(tags: Record<string, string>): [string, string] {
-  const sym = (tags['osmc:symbol'] || '').split(':')[0];
-  const col = (tags.colour || '').toLowerCase();
-  const plName: Record<string, string> = { czerwony: 'red', niebieski: 'blue', zielony: 'green', żółty: 'yellow', zolty: 'yellow', czarny: 'black' };
-  const key = COLORS[sym] ? sym : COLORS[col] ? col : plName[col] || '';
-  return COLORS[key] || ['#6d7a84', 'inny'];
+export interface LoadedArea {
+  parks: ParkArea[];
+  trails: Trail[];
+  pois: Poi[];
+  /** true = komplet miejsc (z parkingami i noclegami) */
+  complete: boolean;
+  source: 'pliki' | 'overpass';
+  builtAt?: string;
 }
 
-const SAC: Record<string, number> = {
-  hiking: 1,
-  mountain_hiking: 2,
-  demanding_mountain_hiking: 3,
-  alpine_hiking: 4,
-  demanding_alpine_hiking: 5,
-  difficult_alpine_hiking: 6,
-};
+async function loadRegionFile(id: string): Promise<RegionData> {
+  const base = dataBase();
+  if (!base) throw new Error('brak adresu danych');
+  const { data } = await cached('region:' + id, DAY / 2, async () => {
+    const r = await fetch(base + id + '.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('brak pliku ' + id);
+    const j = (await r.json()) as RegionData;
+    if (j.v !== 1) throw new Error('zła wersja danych');
+    return j;
+  });
+  return data as RegionData;
+}
 
-export interface ParkArea {
-  name: string;
-  fee?: ParkFee;
-  rings: Line[];
+/** Pasma, których obszar nachodzi na prostokąt */
+function regionsFor(b: BBox): string[] {
+  return REGIONS.filter((r) => r.id !== 'swietokrzyskie-cale' && !(r.bbox[2] < b[0] || r.bbox[0] > b[2] || r.bbox[3] < b[1] || r.bbox[1] > b[3])).map((r) => r.id);
+}
+
+/** Najpierw gotowe pliki pasm (szybko), w razie braku – Overpass */
+export async function loadAreaData(area: Area, regionId: string | null, onStatus: (s: string) => void): Promise<LoadedArea> {
+  try {
+    const ids = area.kind === 'bbox' && regionId ? [regionId] : regionsFor(area.bbox);
+    if (ids.length) {
+      onStatus('Wczytuję dane pasma…');
+      const files = await Promise.all(ids.map(loadRegionFile));
+      const parks = new Map<string, ParkArea>();
+      const trails = new Map<string, Trail>();
+      const pois = new Map<string, Poi>();
+      for (const f of files) {
+        const h = hydrate(f);
+        h.parks.forEach((p) => parks.set(p.name, p));
+        h.trails.forEach((t) => trails.has(t.id) || trails.set(t.id, t));
+        h.pois.forEach((p) => pois.set(p.id, p));
+      }
+      let T = [...trails.values()];
+      let P = [...pois.values()];
+      if (area.kind === 'around') {
+        const R = area.radiusM!;
+        T = T.filter((t) => project(area.center, t.main).dist <= R || t.lines.some((l) => project(area.center, l).dist <= R));
+        P = P.filter((p) => haversine(area.center, [p.lat, p.lon]) <= R);
+        // punkt poza pasmami (np. miasto obok) – nic nie znaleziono w plikach → Overpass
+        if (!T.length && !P.length) throw new Error('poza pasmami');
+      }
+      const builtAt = files.map((f) => f.builtAt).sort()[0];
+      return { parks: [...parks.values()], trails: T, pois: P, complete: true, source: 'pliki', builtAt };
+    }
+  } catch {
+    /* zapas: Overpass */
+  }
+  onStatus('Wczytuję parki narodowe…');
+  const parks = await loadParks(area).catch(() => [] as ParkArea[]);
+  onStatus('Wczytuję szlaki…');
+  const trails = await loadTrails(area, parks);
+  return { parks, trails, pois: [], complete: false, source: 'overpass' };
 }
 
 export async function loadParks(area: Area): Promise<ParkArea[]> {
-  const key = 'parks:' + areaKey(area);
-  const q = `[out:json][timeout:60];
-(
-  rel["boundary"="national_park"]${areaFilter(area)};
-  rel["boundary"="protected_area"]["protect_class"="2"]${areaFilter(area)};
-);
-out geom;`;
-  const { data } = await cached(key, 30 * DAY, async () => {
-    const j = await overpass(q);
-    return (j.elements || [])
-      .map((el: any) => {
-        const name: string = el.tags?.name || '';
-        const rings: Line[] = (el.members || [])
-          .filter((m: any) => m.type === 'way' && m.geometry && m.role !== 'inner')
-          .map((m: any) => simplify(m.geometry.map((g: any) => [g.lat, g.lon] as LatLon), 30));
-        return { name, rings: stitch(rings, 50) };
-      })
-      .filter((p: { name: string }) => p.name);
-  });
-  return (data as { name: string; rings: Line[] }[]).map((p) => ({ ...p, fee: feeForParkName(p.name) }));
+  const { data } = await cached('parks3:' + areaKey(area), 30 * DAY, async () => parseParks(await overpass(qParks(areaFilter(area)))));
+  return withFees(data as ReturnType<typeof parseParks>);
 }
 
 export async function loadTrails(area: Area, parks: ParkArea[]): Promise<Trail[]> {
   const pad = 0.02;
   const clip: BBox = [area.bbox[0] - pad, area.bbox[1] - pad, area.bbox[2] + pad, area.bbox[3] + pad];
-  const q = `[out:json][timeout:90];
-rel["type"="route"]["route"~"^(hiking|foot)$"]${areaFilter(area)}->.r;
-.r out geom(${bboxStr(clip)});
-way(r.r)["sac_scale"];
-out tags;`;
-  const { data } = await cached('trails2:' + areaKey(area), 7 * DAY, async () => {
-    const j = await overpass(q);
-    const sacByWay = new Map<number, number>();
-    for (const el of j.elements || []) if (el.type === 'way' && el.tags?.sac_scale) sacByWay.set(el.id, SAC[el.tags.sac_scale] || 0);
-    const trails: Trail[] = [];
-    for (const el of j.elements || []) {
-      if (el.type !== 'relation') continue;
-      const t = el.tags || {};
-      const parts: Line[] = []; // główny przebieg szlaku
-      const extra: Line[] = []; // warianty, dojścia, odgałęzienia
-      let sac = 0;
-      let memberWays = 0;
-      let clippedWays = 0;
-      for (const m of el.members || []) {
-        if (m.type !== 'way') continue;
-        memberWays++;
-        if (!m.geometry) {
-          clippedWays++;
-          continue;
-        }
-        const g: Line = m.geometry.filter(Boolean).map((p: any) => [p.lat, p.lon] as LatLon);
-        if (g.length > 1) (/^(alternative|excursion|approach|connection|link)$/.test(m.role || '') ? extra : parts).push(g);
-        sac = Math.max(sac, sacByWay.get(m.ref) || 0);
-      }
-      if (!parts.length && extra.length) parts.push(...extra.splice(0));
-      if (!parts.length) continue;
-      // pełny przebieg ścieżki z OSM – uproszczenie tylko o ~1 m (usuwa zdublowane punkty, kształt zostaje)
-      const mainLines = chainJoin(parts).map((l) => simplify(l, 1));
-      const lines = [...mainLines, ...stitch(extra).map((l) => simplify(l, 1))];
-      const lengthM = mainLines.reduce((s, l) => s + lineLength(l), 0);
-      if (lengthM < 200) continue;
-      const [color, colorName] = trailColor(t);
-      const name = t.name || [t.from, t.to].filter(Boolean).join(' – ') || (t.ref ? `Szlak ${t.ref}` : `Szlak ${colorName}`);
-      const dist = parseFloat((t.distance || '').replace(',', '.'));
-      trails.push({
-        id: 'rel/' + el.id,
-        name,
-        ref: t.ref,
-        color,
-        colorName,
-        from: t.from,
-        to: t.to,
-        network: t.network,
-        lines,
-        main: mainLines[0],
-        lengthM,
-        totalKm: isFinite(dist) ? dist : undefined,
-        clipped: clippedWays > 0 && clippedWays / Math.max(1, memberWays) > 0.02,
-        sac,
-        parks: [],
-        description: t.description || t['description:pl'],
-        website: t.website,
-        roundtrip: t.roundtrip === 'yes',
-      });
-    }
-    return trails;
-  });
+  const { data } = await cached('trails3:' + areaKey(area), 7 * DAY, async () => parseTrails(await overpass(qTrails(areaFilter(area), clip))));
   const trails = data as Trail[];
-  // przypisz parki (opłaty) – próbkujemy punkty szlaku
-  for (const tr of trails) {
-    const pts = sample(tr.main, 30);
-    tr.parks = parks.filter((p) => p.fee && pts.some((pt) => pointInRings(pt, p.rings))).map((p) => p.fee!.match);
-  }
+  assignParks(trails, parks);
   return trails;
+}
+
+/** Miejsca z Overpass: „main” (jedzenie, atrakcje) od razu, „start” (parkingi, noclegi) gdy potrzebne */
+export async function loadPois(area: Area, part: 'main' | 'start'): Promise<Poi[]> {
+  const { data } = await cached(`pois3-${part}:` + areaKey(area), 3 * DAY, async () => parsePois(await overpass(qPois(areaFilter(area), part))));
+  return data as Poi[];
 }
 
 // ——————————————————— WYSOKOŚCI / CZAS / TRUDNOŚĆ ———————————————————
@@ -268,22 +228,15 @@ export interface Profile {
   min: number;
 }
 
-export async function loadProfile(trail: Trail): Promise<Profile> {
-  const pts = sample(trail.main, 100);
-  const { data } = await cached('elev:' + trail.id + ':' + Math.round(trail.lengthM), 90 * DAY, async () => {
-    const url = `https://api.open-meteo.com/v1/elevation?latitude=${pts.map((p) => p[0].toFixed(5)).join(',')}&longitude=${pts.map((p) => p[1].toFixed(5)).join(',')}`;
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('Brak danych wysokości');
-    const j = await r.json();
-    return j.elevation as number[];
-  });
-  const elev = data as number[];
+const PROFILE_PTS = 50;
+
+function toProfile(pts: LatLon[], elev: number[]): Profile {
   const dist: number[] = [0];
   for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + haversine(pts[i - 1], pts[i]));
   let ascent = 0;
   let descent = 0;
-  // wygładzenie (szum DEM) – liczymy tylko zmiany > 3 m
   let ref = elev[0];
+  // wygładzenie szumu modelu terenu – liczymy zmiany ≥ 3 m
   for (const e of elev) {
     const d = e - ref;
     if (Math.abs(d) >= 3) {
@@ -293,6 +246,51 @@ export async function loadProfile(trail: Trail): Promise<Profile> {
     }
   }
   return { elev, dist, ascent, descent, max: Math.max(...elev), min: Math.min(...elev) };
+}
+
+const elevKey = (t: Trail) => 'elev2:' + t.id + ':' + Math.round(t.lengthM);
+
+/** Profile wielu szlaków naraz – po 2 szlaki (100 punktów) w jednym zapytaniu */
+export async function loadProfiles(trails: Trail[]): Promise<Record<string, Profile>> {
+  const out: Record<string, Profile> = {};
+  const todo: { t: Trail; pts: LatLon[] }[] = [];
+  for (const t of trails) {
+    const pts = sample(t.main, PROFILE_PTS);
+    try {
+      const { data } = await cached(elevKey(t), 90 * DAY, async () => {
+        throw new Error('miss');
+      });
+      out[t.id] = toProfile(pts, data as number[]);
+    } catch {
+      todo.push({ t, pts });
+    }
+  }
+  for (let i = 0; i < todo.length; i += 2) {
+    const batch = todo.slice(i, i + 2);
+    const all = batch.flatMap((b) => b.pts);
+    try {
+      const url = `https://api.open-meteo.com/v1/elevation?latitude=${all.map((p) => p[0].toFixed(5)).join(',')}&longitude=${all.map((p) => p[1].toFixed(5)).join(',')}`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('elev');
+      const elev = (await r.json()).elevation as number[];
+      let off = 0;
+      for (const b of batch) {
+        const e = elev.slice(off, off + b.pts.length);
+        off += b.pts.length;
+        await cached(elevKey(b.t), 90 * DAY, async () => e);
+        out[b.t.id] = toProfile(b.pts, e);
+      }
+    } catch {
+      /* bez profilu dla tej pary */
+    }
+  }
+  return out;
+}
+
+export async function loadProfile(trail: Trail): Promise<Profile> {
+  const p = (await loadProfiles([trail]))[trail.id];
+  if (!p) throw new Error('Brak danych wysokości');
+  return p;
 }
 
 /** Czas przejścia (min) – zasada szwajcarska/DIN 33466: 4 km/h, 300 m/h w górę, 500 m/h w dół */
@@ -318,86 +316,6 @@ export function difficulty(distM: number, sac: number, ascent?: number, maxElev?
 }
 
 // ——————————————————— MIEJSCA (POI) ———————————————————
-
-export type PoiGroup = 'food' | 'sight' | 'parking' | 'stay';
-
-export interface Poi {
-  id: string;
-  lat: number;
-  lon: number;
-  name: string;
-  group: PoiGroup;
-  kind: string; // etykieta po polsku
-  tags: Record<string, string>;
-}
-
-function classify(t: Record<string, string>): { group: PoiGroup; kind: string } | null {
-  const a = t.amenity;
-  const tr = t.tourism;
-  if (tr === 'alpine_hut' || tr === 'wilderness_hut') return { group: 'food', kind: 'Schronisko' };
-  if (a === 'restaurant') return { group: 'food', kind: t.cuisine === 'regional' ? 'Karczma / kuchnia regionalna' : 'Restauracja' };
-  if (a === 'cafe') return { group: 'food', kind: 'Kawiarnia' };
-  if (a === 'pub' || a === 'bar' || a === 'biergarten') return { group: 'food', kind: 'Pub / bar' };
-  if (a === 'fast_food') return { group: 'food', kind: 'Szybkie jedzenie' };
-  if (a === 'parking') return { group: 'parking', kind: 'Parking' };
-  if (['hotel', 'guest_house', 'hostel', 'apartment', 'chalet', 'motel'].includes(tr)) {
-    const k: Record<string, string> = { hotel: 'Hotel', guest_house: 'Pensjonat', hostel: 'Hostel', apartment: 'Apartament', chalet: 'Domek', motel: 'Motel' };
-    return { group: 'stay', kind: k[tr] };
-  }
-  if (t.natural === 'peak') return { group: 'sight', kind: 'Szczyt' };
-  if (t.natural === 'waterfall' || t.waterway === 'waterfall') return { group: 'sight', kind: 'Wodospad' };
-  if (t.natural === 'cave_entrance') return { group: 'sight', kind: 'Jaskinia' };
-  if (tr === 'viewpoint') return { group: 'sight', kind: 'Punkt widokowy' };
-  if (tr === 'museum') return { group: 'sight', kind: 'Muzeum' };
-  if (t.man_made === 'tower') return { group: 'sight', kind: 'Wieża widokowa' };
-  if (t.historic === 'castle') return { group: 'sight', kind: 'Zamek' };
-  if (t.historic === 'ruins') return { group: 'sight', kind: 'Ruiny' };
-  if (t.historic) return { group: 'sight', kind: 'Zabytek' };
-  if (t.aerialway === 'station') return { group: 'sight', kind: 'Kolej linowa' };
-  if (t.natural === 'water' || t.water === 'lake') return { group: 'sight', kind: 'Jezioro / staw' };
-  if (tr === 'attraction' || tr === 'zoo') return { group: 'sight', kind: 'Atrakcja' };
-  return null;
-}
-
-export async function loadPois(area: Area): Promise<Poi[]> {
-  const A = areaFilter(area);
-  const q = `[out:json][timeout:90];
-(
-  nwr["amenity"~"^(restaurant|cafe|pub|bar|fast_food|biergarten)$"]["name"]${A};
-  nwr["tourism"~"^(alpine_hut|wilderness_hut)$"]${A};
-  nwr["amenity"="parking"]["access"!~"^(private|no|customers)$"]${A};
-  nwr["tourism"~"^(hotel|guest_house|hostel|apartment|chalet|motel)$"]["name"]${A};
-  node["natural"="peak"]["name"]${A};
-  nwr["natural"~"^(waterfall|cave_entrance)$"]["name"]${A};
-  nwr["waterway"="waterfall"]["name"]${A};
-  nwr["tourism"~"^(attraction|viewpoint|museum|zoo)$"]["name"]${A};
-  nwr["man_made"="tower"]["tower:type"="observation"]${A};
-  nwr["historic"~"^(castle|ruins|monument|archaeological_site|manor|church)$"]["name"]${A};
-  node["aerialway"="station"]["name"]${A};
-  way["natural"="water"]["water"~"^(lake|pond)$"]["name"]["wikipedia"]${A};
-);
-out center tags;`;
-  const { data } = await cached('pois:' + areaKey(area), 3 * DAY, async () => {
-    const j = await overpass(q);
-    const out: Poi[] = [];
-    const seen = new Set<string>();
-    for (const el of j.elements || []) {
-      const t = el.tags || {};
-      const c = classify(t);
-      if (!c) continue;
-      const lat = el.lat ?? el.center?.lat;
-      const lon = el.lon ?? el.center?.lon;
-      if (lat == null) continue;
-      const name = t.name || (c.group === 'parking' ? (t.fee === 'yes' ? 'Parking płatny' : 'Parking') : c.kind);
-      const k = c.group + name + lat.toFixed(3) + lon.toFixed(3);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push({ id: `${el.type}/${el.id}`, lat, lon, name, group: c.group, kind: c.kind, tags: t });
-    }
-    return out;
-  });
-  return data as Poi[];
-}
 
 export function poiFee(p: Poi): string | null {
   const t = p.tags;

@@ -1,7 +1,11 @@
 // Udostępnianie sesji na żywo: aplikacja główna (Android) = gospodarz, strona WWW (iPhone) = podgląd.
 // Połączenie peer-to-peer (WebRTC) przez publiczny serwer sygnalizacyjny PeerJS – bez własnego backendu.
 // Dostęp chroni kod sesji + hasło (wyzwanie-odpowiedź SHA-256, hasło nie jest przesyłane).
-import Peer, { type DataConnection } from 'peerjs';
+import type Peer from 'peerjs';
+import type { DataConnection } from 'peerjs';
+
+// biblioteka PeerJS ładowana dopiero, gdy ktoś udostępnia albo ogląda sesję (mniejszy start aplikacji)
+const loadPeer = () => import('peerjs').then((m) => m.default);
 import { create } from 'zustand';
 import { db, type Visit } from './db';
 import { simplify, type Line } from './geo';
@@ -142,10 +146,16 @@ async function snapshot(): Promise<Snapshot> {
 }
 
 let cloudHost: CloudHost | null = null;
+let cloudTimer: number | null = null;
 
 function schedulePush() {
   if (cloudHost) {
-    snapshot().then((snap) => cloudHost?.push(snap));
+    // zbieramy zmiany przez 4 s i dopiero wtedy budujemy stan (nie przy każdym odczycie GPS)
+    if (cloudTimer) return;
+    cloudTimer = window.setTimeout(() => {
+      cloudTimer = null;
+      snapshot().then((snap) => cloudHost?.push(snap));
+    }, 4000);
     return;
   }
   if (!authed.size || pushTimer) return;
@@ -231,8 +241,10 @@ export function startHosting(code: string, password: string) {
     return;
   }
   let retry = 0;
-  const open = () => {
-    peer = new Peer(peerId(code), peerOpts());
+  const open = async () => {
+    const PeerCls = await loadPeer();
+    if (useHost.getState().status === 'off') return; // zatrzymano w międzyczasie
+    peer = new PeerCls(peerId(code), peerOpts());
     peer.on('open', () => {
       retry = 0;
       useHost.setState({ status: 'on', message: null });
@@ -324,9 +336,16 @@ export function joinSession(code: string, password: string) {
     });
     return;
   }
-  vPeer = new Peer(peerOpts());
-  vPeer.on('open', connect);
-  vPeer.on('error', (err: any) => {
+  loadPeer().then((PeerCls) => {
+    if (!vCreds) return;
+    vPeer = new PeerCls(peerOpts());
+    vPeer.on('open', connect);
+    vPeer.on('error', onViewerPeerError);
+  });
+}
+
+function onViewerPeerError(err: any) {
+  {
     if (err?.type === 'peer-unavailable') {
       useViewer.setState({ status: 'offline', message: 'Aplikacja główna jest teraz offline lub kod jest błędny. Ponawiam co 10 s…' });
       scheduleReconnect();
@@ -334,7 +353,7 @@ export function joinSession(code: string, password: string) {
       useViewer.setState({ status: 'offline', message: 'Brak połączenia z serwerem. Ponawiam…' });
       scheduleReconnect();
     }
-  });
+  }
 }
 
 function scheduleReconnect() {

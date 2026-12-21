@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { useCalmStore } from '../store/calm';
 import { useEffect, useMemo } from 'react';
 import { Circle, CircleMarker, LayersControl, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import { originOf, useStore } from '../store/store';
@@ -69,8 +70,26 @@ function Clicks() {
   return null;
 }
 
+/** Pozycja GPS – jedyna część mapy odświeżana przy każdym odczycie */
+function GpsMarker() {
+  const gps = useStore((st) => st.gps);
+  if (!gps) return null;
+  return (
+    <>
+      <Circle center={[gps.lat, gps.lon]} radius={gps.acc} pathOptions={{ color: '#1d5fc4', weight: 1, fillOpacity: 0.08 }} />
+      <Marker position={[gps.lat, gps.lon]} icon={gpsIcon} />
+    </>
+  );
+}
+
+function HikeTrack() {
+  const track = useStore((st) => st.hike?.track);
+  const line: Line | null = useMemo(() => (track ? track.map((p) => [p[0], p[1]] as [number, number]) : null), [track]);
+  return line && line.length > 1 ? <Polyline positions={line} pathOptions={{ color: '#111', weight: 3, dashArray: '6 6' }} /> : null;
+}
+
 export default function MapView() {
-  const s = useStore();
+  const s = useCalmStore();
   const origin = originOf(s);
   const region = regionById(s.regionId);
   const initial: [number, number] = s.start ? [s.start.lat, s.start.lon] : s.gps ? [s.gps.lat, s.gps.lon] : region ? bboxCenter(region.bbox) : [49.3, 19.95];
@@ -85,7 +104,6 @@ export default function MapView() {
     return list.slice(0, 600);
   }, [s.pois, s.tab]);
 
-  const hikeDone: Line | null = useMemo(() => (s.hike ? s.hike.track.map((p) => [p[0], p[1]]) : null), [s.hike?.track]);
 
   return (
     <MapContainer center={initial} zoom={region && !s.start ? 11 : 13} className={'map' + (s.picking ? ' picking' : '')} preferCanvas zoomControl={false}>
@@ -142,7 +160,7 @@ export default function MapView() {
           {s.overlay.track && s.overlay.track.length > 1 && <Polyline positions={s.overlay.track} pathOptions={{ color: '#111', weight: 3, dashArray: '6 6' }} />}
         </>
       )}
-      {hikeDone && hikeDone.length > 1 && <Polyline positions={hikeDone} pathOptions={{ color: '#111', weight: 3, dashArray: '6 6' }} />}
+      <HikeTrack />
 
       {visiblePois.map((p) => (
         <CircleMarker
@@ -168,12 +186,7 @@ export default function MapView() {
           <Tooltip>Start: {s.start.label}</Tooltip>
         </Marker>
       )}
-      {s.gps && (
-        <>
-          <Circle center={[s.gps.lat, s.gps.lon]} radius={s.gps.acc} pathOptions={{ color: '#1d5fc4', weight: 1, fillOpacity: 0.08 }} />
-          <Marker position={[s.gps.lat, s.gps.lon]} icon={gpsIcon} />
-        </>
-      )}
+      <GpsMarker />
       {s.area?.kind === 'around' && origin && !s.hike && (
         <Circle center={s.area.center} radius={s.area.radiusM!} pathOptions={{ color: '#1d2a24', weight: 1, dashArray: '4 6', fill: false }} />
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useStore, type Tab } from './store/store';
 import { keepAwake, isNative, watchGps } from './lib/gps';
 import { joinSession, resumeHostingIfNeeded, useHost } from './lib/share';
@@ -7,11 +7,11 @@ import MapView from './components/MapView';
 import TrailsPanel from './components/TrailsPanel';
 import PoisPanel from './components/PoisPanel';
 import StartPanel from './components/StartPanel';
-import HistoryPanel from './components/HistoryPanel';
-import SharePanel from './components/SharePanel';
+const HistoryPanel = lazy(() => import('./components/HistoryPanel'));
+const SharePanel = lazy(() => import('./components/SharePanel'));
 import RegionPicker from './components/RegionPicker';
 import HikeBar from './components/HikeBar';
-import Viewer from './components/Viewer';
+const Viewer = lazy(() => import('./components/Viewer'));
 import { Spinner } from './components/ui';
 
 const I = (d: string) => (
@@ -88,7 +88,12 @@ export default function App() {
     keepAwake(!!hike);
   }, [!!hike]);
 
-  if (mode === 'viewer') return <Viewer />;
+  if (mode === 'viewer')
+    return (
+      <Suspense fallback={<div className="viewer-join"><Spinner label="Wczytuję podgląd…" /></div>}>
+        <Viewer />
+      </Suspense>
+    );
 
   const region = regionById(regionId);
   const where = start && start.kind !== 'region' ? start.label : region ? region.name : mode === 'live' ? (gps ? 'Moja lokalizacja' : gpsError ? 'GPS niedostępny' : 'Szukam GPS…') : 'Wybierz pasmo';
@@ -175,6 +180,7 @@ export default function App() {
             </div>
           )}
           <div className="panel-scroll">
+            <Suspense fallback={<div className="panel-inner"><Spinner label="Wczytuję…" /></div>}>
             {mode === 'plan' && !start && (tab === 'trails' || tab === 'food' || tab === 'sights') ? (
               <Welcome onRegion={() => setRegionOpen(true)} />
             ) : tab === 'trails' ? (
@@ -190,6 +196,7 @@ export default function App() {
             ) : (
               <SharePanel />
             )}
+            </Suspense>
           </div>
         </aside>
       </div>

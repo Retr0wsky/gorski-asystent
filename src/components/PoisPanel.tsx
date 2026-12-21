@@ -1,3 +1,4 @@
+import { useCalmStore } from '../store/calm';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { originOf, useStore } from '../store/store';
@@ -11,7 +12,7 @@ import { invalidateSharedHistory } from '../lib/share';
 import { Empty } from './ui';
 
 export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
-  const s = useStore();
+  const s = useCalmStore();
   const origin = originOf(s);
   const [kind, setKind] = useState<string>('');
   const [q, setQ] = useState('');
@@ -74,7 +75,7 @@ export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
 }
 
 function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
-  const s = useStore();
+  const s = useCalmStore();
   const origin = originOf(s);
   const [info, setInfo] = useState<PlaceInfo | null | undefined>(undefined);
   useEffect(() => {

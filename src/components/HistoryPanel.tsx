@@ -1,3 +1,4 @@
+import { useCalmStore } from '../store/calm';
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import L from 'leaflet';
@@ -80,7 +81,7 @@ export default function HistoryPanel() {
 }
 
 function VisitDetail({ v, onBack }: { v: Visit; onBack: () => void }) {
-  const s = useStore();
+  const s = useCalmStore();
   const [note, setNote] = useState(v.note ?? '');
   const [del, setDel] = useState(false);
   const dur = v.endedAt && v.endedAt - v.startedAt > 60000 ? (v.endedAt - v.startedAt) / 60000 : null;

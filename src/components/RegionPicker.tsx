@@ -1,10 +1,11 @@
+import { useCalmStore } from '../store/calm';
 import { useState } from 'react';
 import { GROUPS, REGIONS } from '../data/regions';
 import { useStore } from '../store/store';
 import { Sheet } from './ui';
 
 export default function RegionPicker({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useCalmStore();
   const current = REGIONS.find((r) => r.id === s.regionId);
   const [group, setGroup] = useState(current?.group ?? 'karpaty');
   return (

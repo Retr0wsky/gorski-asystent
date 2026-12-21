@@ -93,7 +93,7 @@ export class CloudHost {
   push(snap: unknown) {
     this.pending = snap;
     if (this.timer || this.stopped) return;
-    this.timer = window.setTimeout(() => this.flush(), 4000);
+    this.timer = window.setTimeout(() => this.flush(), 1000);
   }
 
   private async flush() {

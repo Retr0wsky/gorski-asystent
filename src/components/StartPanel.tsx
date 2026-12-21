@@ -1,3 +1,4 @@
+import { useCalmStore } from '../store/calm';
 import { useMemo, useState } from 'react';
 import { originOf, useStore, type StartPoint } from '../store/store';
 import { geocode, poiSubtitle, type GeoResult, type Poi } from '../lib/osm';
@@ -17,7 +18,7 @@ const KIND_LABEL: Record<StartPoint['kind'], string> = {
 };
 
 export default function StartPanel({ onPickRegion }: { onPickRegion: () => void }) {
-  const s = useStore();
+  const s = useCalmStore();
   const origin = originOf(s);
   const [q, setQ] = useState('');
   const [res, setRes] = useState<GeoResult[] | null>(null);
