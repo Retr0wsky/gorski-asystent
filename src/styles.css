@@ -114,7 +114,7 @@ textarea { resize: vertical; }
   .where { margin-left: auto; max-width: none; flex: 1; padding: 4px 10px; }
 }
 @media (min-width: 900px) {
-  .map-big .main { grid-template-columns: 0 1fr; }
+  .map-big .main { grid-template-columns: 1fr; }
   .map-big .panel { display: none; }
 }
 
