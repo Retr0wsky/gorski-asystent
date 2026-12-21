@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { originOf, useStore } from '../store/store';
 import { trailStat, poisNearLine, poisNearPoint, osmLink, mapsLink, type TrailStat } from '../lib/stats';
-import { fmtDuration, fmtKm } from '../lib/geo';
+import { fmtDuration, fmtKm, sample } from '../lib/geo';
+import WeatherCard from './WeatherCard';
+import OfflineButton from './OfflineButton';
 import { DIFF_LABEL, type Difficulty } from '../lib/osm';
 import { feeLabel } from '../data/parks';
 import { Diff, ElevationChart, Empty, Stat, Swatch } from './ui';
@@ -129,6 +131,13 @@ function TrailDetail({ st }: { st: TrailStat }) {
     s.loadApproach(t.id);
   }, [t.id, s.start?.lat, s.start?.lon, s.mode === 'live' && !s.start ? Math.round((s.gps?.lat ?? 0) * 500) : 0]);
   const appr = s.approach?.key.startsWith(t.id + '|') ? s.approach : null;
+  // najwyższy punkt szlaku – tam liczymy pogodę
+  const topPoint = useMemo(() => {
+    if (!st.profile) return t.main[Math.floor(t.main.length / 2)];
+    const pts = sample(t.main, 100);
+    const i = st.profile.elev.indexOf(st.profile.max);
+    return pts[Math.min(pts.length - 1, Math.max(0, i))];
+  }, [t.id, !!st.profile]);
 
   const markDone = async () => {
     await db.visits.put({ id: uid(), type: 'trail', refId: t.id, name: t.name, color: t.color, regionId: s.regionId ?? undefined, startedAt: Date.now(), endedAt: Date.now(), plannedM: t.lengthM, progress: 1, completed: true, geometry: t.lines });
@@ -163,6 +172,8 @@ function TrailDetail({ st }: { st: TrailStat }) {
         {t.totalKm && t.clipped && <span className="chip">cały szlak: {t.totalKm} km</span>}
       </div>
       {st.profile && <ElevationChart elev={st.profile.elev} dist={st.profile.dist} color={t.color} />}
+
+      <WeatherCard point={topPoint} maxElev={st.profile?.max} minutes={st.minutes} regionId={s.regionId} />
 
       <section className="box">
         <h3>Opłaty</h3>
@@ -276,6 +287,7 @@ function TrailDetail({ st }: { st: TrailStat }) {
           {saved ? '✓ Zapisano w historii' : 'Oznacz jako przebyty'}
         </button>
         <button onClick={() => s.selectTrail(t.id, true)}>Pokaż na mapie</button>
+        <OfflineButton trail={t} extra={appr && !appr.straight ? appr.line : undefined} />
         <a className="link" href={osmLink(t.id)} target="_blank" rel="noreferrer">
           Szlak w OpenStreetMap ↗
         </a>

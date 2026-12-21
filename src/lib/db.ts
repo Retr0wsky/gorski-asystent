@@ -43,7 +43,17 @@ export interface Photo {
   caption?: string;
 }
 
+export interface PackRow {
+  id: string;
+  name: string;
+  urls: string[];
+  bytes: number;
+  createdAt: number;
+  refId?: string;
+}
+
 class GorskiDB extends Dexie {
+  packs!: Table<PackRow, string>;
   cache!: Table<CacheEntry, string>;
   visits!: Table<Visit, string>;
   photos!: Table<Photo, string>;
@@ -53,6 +63,12 @@ class GorskiDB extends Dexie {
       cache: 'key, ts',
       visits: 'id, type, refId, startedAt',
       photos: 'id, visitId, takenAt',
+    });
+    this.version(2).stores({
+      cache: 'key, ts',
+      visits: 'id, type, refId, startedAt',
+      photos: 'id, visitId, takenAt',
+      packs: 'id, createdAt, refId',
     });
   }
 }

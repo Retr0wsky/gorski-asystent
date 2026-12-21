@@ -25,6 +25,16 @@ if (missing.length) {
   console.log('Dodano uprawnienia:', missing.length);
 }
 
+// ikona powiadomienia GPS w tle
+const strings = path.join(root, 'app/src/main/res/values/strings.xml');
+if (fs.existsSync(strings)) {
+  let sx = fs.readFileSync(strings, 'utf8');
+  if (!sx.includes('capacitor_background_geolocation_notification_icon')) {
+    sx = sx.replace('</resources>', '    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>\n</resources>');
+    fs.writeFileSync(strings, sx);
+  }
+}
+
 // ikony aplikacji
 const res = path.join(root, 'app/src/main/res');
 const src = path.resolve('resources/android');

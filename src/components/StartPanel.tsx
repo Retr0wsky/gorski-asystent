@@ -3,6 +3,9 @@ import { originOf, useStore, type StartPoint } from '../store/store';
 import { geocode, poiSubtitle, type GeoResult, type Poi } from '../lib/osm';
 import { fmtKm, haversine } from '../lib/geo';
 import { regionById } from '../data/regions';
+import { OfflinePacks } from './OfflineButton';
+import { storageInfo } from '../lib/offline';
+import { useEffect } from 'react';
 
 const KIND_LABEL: Record<StartPoint['kind'], string> = {
   gps: 'lokalizacja GPS',
@@ -44,6 +47,10 @@ export default function StartPanel({ onPickRegion }: { onPickRegion: () => void 
       .slice(0, 40);
   }, [s.pois, show, origin?.[0], origin?.[1]]);
 
+  const [storage, setStorage] = useState<string | null>(null);
+  useEffect(() => {
+    storageInfo().then(setStorage);
+  }, []);
   const choose = (p: Poi) => s.setStart({ lat: p.lat, lon: p.lon, label: p.name, kind: p.group === 'parking' ? 'parking' : 'stay' });
 
   return (
@@ -147,6 +154,12 @@ export default function StartPanel({ onPickRegion }: { onPickRegion: () => void 
             </li>
           ))}
         </ul>
+      </section>
+      <section className="box">
+        <h3>Mapy offline</h3>
+        <OfflinePacks />
+        {storage && <small className="muted">Pamięć aplikacji: {storage}</small>}
+        <p className="hint">Szlaki, schroniska i atrakcje z ostatnio przeglądanych obszarów też są zapisane w telefonie i działają bez zasięgu.</p>
       </section>
     </div>
   );

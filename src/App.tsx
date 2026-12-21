@@ -67,6 +67,8 @@ export default function App() {
 
   // GPS – w trybie „na żywo”, podczas przejścia i przy udostępnianiu
   const needGps = mode === 'live' || !!hike || hostOn;
+  // przy przejściu lub udostępnianiu – GPS w tle (działa przy zgaszonym ekranie)
+  const bgGps = !!hike || hostOn;
   useEffect(() => {
     if (!needGps) return;
     let stop: (() => void) | null = null;
@@ -74,12 +76,13 @@ export default function App() {
     watchGps(
       (f) => alive && useStore.getState().setGps(f),
       (msg) => alive && useStore.setState({ gpsError: msg }),
+      bgGps,
     ).then((s) => (alive ? (stop = s) : s()));
     return () => {
       alive = false;
       stop?.();
     };
-  }, [needGps]);
+  }, [needGps, bgGps]);
 
   useEffect(() => {
     keepAwake(!!hike);

@@ -7,6 +7,7 @@ import { fmtDuration, fmtKm } from '../lib/geo';
 import { Progress, Stat, Swatch } from './ui';
 import { Lightbox } from './Photos';
 import { pin } from './MapView';
+import { cloudUrl, normalizeDbUrl, setCloudUrl } from '../lib/cloud';
 
 const gpsIcon = L.divIcon({ className: 'gps-wrap', html: '<div class="gps-dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10] });
 
@@ -39,6 +40,12 @@ export default function Viewer() {
   const [follow, setFollow] = useState(true);
   const [openVisit, setOpenVisit] = useState<string | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
+  const [dbUrl, setDbUrl] = useState('');
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((x) => x + 1), 20000);
+    return () => clearInterval(id);
+  }, []);
 
   const exit = () => {
     forgetViewer();
@@ -53,6 +60,10 @@ export default function Viewer() {
           className="join-card"
           onSubmit={(e) => {
             e.preventDefault();
+            if (dbUrl.trim()) {
+              const n = normalizeDbUrl(dbUrl);
+              if (n) setCloudUrl(n);
+            }
             joinSession(code, pwd);
           }}
         >
@@ -66,6 +77,15 @@ export default function Viewer() {
             <span>Hasło</span>
             <input type="password" id="join-password" value={pwd} onChange={(e) => setPwd(e.target.value)} autoComplete="current-password" />
           </label>
+          {!cloudUrl() && (
+            <details>
+              <summary className="muted small">Sesja w chmurze (Firebase)?</summary>
+              <label className="field">
+                <span>Adres bazy</span>
+                <input id="join-db" value={dbUrl} onChange={(e) => setDbUrl(e.target.value)} placeholder="https://…firebasedatabase.app" />
+              </label>
+            </details>
+          )}
           <button className="primary" disabled={!code || !pwd || v.status === 'connecting'}>
             {v.status === 'connecting' ? 'Łączę…' : 'Połącz'}
           </button>
@@ -80,6 +100,8 @@ export default function Viewer() {
 
   const s = v.snap;
   const age = Math.round((Date.now() - (s.gps?.ts ?? s.ts)) / 60000);
+  const updAge = Math.round((Date.now() - s.ts) / 60000);
+  const fresh = updAge < 3;
   const visit = s.history.find((x) => x.id === openVisit);
   const photos = openVisit ? v.photos[openVisit] : undefined;
 
@@ -88,11 +110,13 @@ export default function Viewer() {
       <header className="v-head">
         <div>
           <b>Podgląd · {v.code}</b>
-          <small className={'status s-' + (v.status === 'live' ? 'on' : 'error')}>{v.status === 'live' ? 'na żywo' : 'offline – ostatni znany stan'}</small>
+          <small className={'status s-' + (fresh ? 'on' : 'error')}>
+            {fresh ? 'na żywo' : `ostatnia aktualizacja ${updAge < 60 ? updAge + ' min' : Math.round(updAge / 60) + ' h'} temu – telefon może być bez zasięgu`}
+          </small>
         </div>
         <button onClick={exit}>Rozłącz</button>
       </header>
-      {v.message && v.status !== 'live' && <p className="warn-t pad">{v.message}</p>}
+      {v.message && !fresh && <p className="warn-t pad">{v.message}</p>}
       <div className="v-map">
         <MapContainer center={[49.3, 19.95]} zoom={13} className="map" zoomControl={false}>
           <TileLayer url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png" maxZoom={17} attribution="© OpenStreetMap, © OpenTopoMap" />

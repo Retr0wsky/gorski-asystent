@@ -1,5 +1,9 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
+import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
+
+// GPS w tle (Android): usługa pierwszoplanowa z powiadomieniem – działa przy zgaszonym ekranie
+const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
 export interface Fix {
   lat: number;
@@ -16,7 +20,35 @@ export const isNative = () => Capacitor.isNativePlatform();
 type Stop = () => void;
 
 /** Ciągłe śledzenie pozycji – natywnie (Android) przez plugin Capacitor, w przeglądarce przez Geolocation API. */
-export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) => void): Promise<Stop> {
+export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) => void, background = false): Promise<Stop> {
+  if (isNative() && background) {
+    try {
+      const id = await BackgroundGeolocation.addWatcher(
+        {
+          backgroundTitle: 'Górski Asystent – nagrywam trasę',
+          backgroundMessage: 'Postęp i pozycja liczą się także przy zgaszonym ekranie.',
+          requestPermissions: true,
+          stale: false,
+          distanceFilter: 5,
+        },
+        (loc, err) => {
+          if (err) {
+            if (err.code === 'NOT_AUTHORIZED') onError('Brak zgody na lokalizację. Włącz ją w ustawieniach aplikacji.');
+            else onError(err.message || 'Błąd GPS');
+            return;
+          }
+          if (!loc) return;
+          onFix({ lat: loc.latitude, lon: loc.longitude, acc: loc.accuracy, alt: loc.altitude, heading: loc.bearing, speed: loc.speed, ts: loc.time ?? Date.now() });
+        },
+      );
+      return () => {
+        BackgroundGeolocation.removeWatcher({ id });
+      };
+    } catch (e) {
+      onError((e as Error).message || 'Błąd GPS w tle');
+      // awaryjnie zwykły GPS
+    }
+  }
   if (isNative()) {
     try {
       const perm = await Geolocation.checkPermissions();

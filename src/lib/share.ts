@@ -8,6 +8,7 @@ import { simplify, type Line } from './geo';
 import { sha256 } from './sha256';
 import { useStore } from '../store/store';
 import { regionById } from '../data/regions';
+import { CloudHost, CloudViewer, cloudKey, cloudUrl, mediumDataUrl } from './cloud';
 
 const PREFIX = 'gorski-asystent-v1-';
 
@@ -69,6 +70,8 @@ interface HostState {
   password: string;
   viewers: number;
   message: string | null;
+  /** tryb chmury: ostatni stan wysyłki */
+  cloud: { ok: boolean; msg: string } | null;
 }
 
 export const useHost = create<HostState>(() => {
@@ -78,7 +81,7 @@ export const useHost = create<HostState>(() => {
   } catch {
     /* */
   }
-  return { status: 'off', code: saved.code || newCode(), password: saved.password || '', viewers: 0, message: null };
+  return { status: 'off', code: saved.code || newCode(), password: saved.password || '', viewers: 0, message: null, cloud: null };
 });
 
 let peer: Peer | null = null;
@@ -105,6 +108,7 @@ async function buildHistory(): Promise<Snapshot['history']> {
 export function invalidateSharedHistory() {
   historyAt = 0;
   schedulePush();
+  cloudHost?.syncPhotos();
 }
 
 async function snapshot(): Promise<Snapshot> {
@@ -137,7 +141,13 @@ async function snapshot(): Promise<Snapshot> {
   };
 }
 
+let cloudHost: CloudHost | null = null;
+
 function schedulePush() {
+  if (cloudHost) {
+    snapshot().then((snap) => cloudHost?.push(snap));
+    return;
+  }
   if (!authed.size || pushTimer) return;
   pushTimer = window.setTimeout(async () => {
     pushTimer = null;
@@ -192,8 +202,34 @@ function handleConn(conn: DataConnection) {
 
 export function startHosting(code: string, password: string) {
   stopHosting(false);
-  useHost.setState({ code, password, status: 'starting', message: null });
+  useHost.setState({ code, password, status: 'starting', message: null, cloud: null });
   localStorage.setItem('ga-host', JSON.stringify({ code, password, on: true }));
+  const base = cloudUrl();
+  if (base) {
+    // tryb chmury – podgląd działa nawet, gdy ten telefon jest offline
+    cloudHost = new CloudHost(
+      base,
+      cloudKey(code, password),
+      (ok, msg) => useHost.setState({ cloud: { ok, msg }, status: 'on' }),
+      async (already) => {
+        const visits = await db.visits.orderBy('startedAt').reverse().limit(40).toArray();
+        const ids = new Set(visits.map((v) => v.id));
+        const photos = (await db.photos.toArray()).filter((p) => ids.has(p.visitId) && !already.has(p.id));
+        return photos.map((p) => ({ id: p.id, visitId: p.visitId, thumb: p.thumb, takenAt: p.takenAt, lat: p.lat, lon: p.lon, full: () => mediumDataUrl(p.blob) }));
+      },
+    );
+    useHost.setState({ status: 'on' });
+    historyAt = 0;
+    schedulePush();
+    // „bicie serca” co minutę – podgląd wie, że telefon jest online, nawet gdy stoisz w miejscu
+    const hb = window.setInterval(() => schedulePush(), 60000);
+    const unsubStore = useStore.subscribe(() => schedulePush());
+    unsub = () => {
+      clearInterval(hb);
+      unsubStore();
+    };
+    return;
+  }
   let retry = 0;
   const open = () => {
     peer = new Peer(peerId(code), peerOpts());
@@ -222,9 +258,11 @@ export function startHosting(code: string, password: string) {
   unsub = useStore.subscribe(() => schedulePush());
 }
 
-export function stopHosting(forget = true) {
+export function stopHosting(forget = true, deleteCloud = false) {
   unsub?.();
   unsub = null;
+  cloudHost?.stop(deleteCloud);
+  cloudHost = null;
   for (const c of authed) c.close();
   authed.clear();
   peer?.destroy();
@@ -258,6 +296,7 @@ interface ViewerState {
 
 export const useViewer = create<ViewerState>(() => ({ status: 'idle', code: '', message: null, snap: null, photos: {}, full: {} }));
 
+let vCloud: CloudViewer | null = null;
 let vPeer: Peer | null = null;
 let vConn: DataConnection | null = null;
 let vTimer: number | null = null;
@@ -269,6 +308,22 @@ export function joinSession(code: string, password: string) {
   vCreds = { code, password };
   useViewer.setState({ status: 'connecting', code, message: 'Łączę z aplikacją…', snap: null });
   sessionStorage.setItem('ga-view', JSON.stringify(vCreds));
+  const base = cloudUrl();
+  if (base) {
+    vCloud = new CloudViewer(base, cloudKey(code, password), {
+      snap: (snap: Snapshot) => useViewer.setState({ snap, status: Date.now() - (snap.ts || 0) < 120000 ? 'live' : 'offline', message: null }),
+      missing: () => {
+        useViewer.setState({ status: 'denied', message: 'Nie znaleziono sesji. Sprawdź kod i hasło albo poczekaj, aż aplikacja główna wyśle dane.' });
+      },
+      error: (msg) => {
+        const st = useViewer.getState();
+        if (st.status === 'denied') return; // zostaw komunikat o złym kodzie/haśle
+        if (st.snap) useViewer.setState({ status: 'offline' });
+        else useViewer.setState({ status: 'connecting', message: msg });
+      },
+    });
+    return;
+  }
   vPeer = new Peer(peerOpts());
   vPeer.on('open', connect);
   vPeer.on('error', (err: any) => {
@@ -331,13 +386,33 @@ function connect() {
 }
 
 export function requestPhotos(visitId: string) {
+  if (vCloud) {
+    vCloud
+      .photos(visitId)
+      .then((m) => {
+        const photos: SharedPhoto[] = Object.entries(m || {}).map(([id, p]) => ({ id, visitId, thumb: p.thumb, takenAt: p.takenAt, lat: p.lat, lon: p.lon }));
+        photos.sort((a, b) => a.takenAt - b.takenAt);
+        useViewer.setState({ photos: { ...useViewer.getState().photos, [visitId]: photos } });
+      })
+      .catch(() => {});
+    return;
+  }
   vConn?.open && vConn.send({ t: 'photos', visitId });
 }
 export function requestPhoto(id: string) {
+  if (vCloud) {
+    vCloud
+      .full(id)
+      .then((url) => url && useViewer.setState({ full: { ...useViewer.getState().full, [id]: url } }))
+      .catch(() => {});
+    return;
+  }
   vConn?.open && vConn.send({ t: 'photo', id });
 }
 
 export function leaveSession() {
+  vCloud?.close();
+  vCloud = null;
   if (vTimer) clearTimeout(vTimer);
   vTimer = null;
   vConn?.close();

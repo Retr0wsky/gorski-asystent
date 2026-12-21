@@ -3,6 +3,7 @@ import qrcode from 'qrcode-generator';
 import { newCode, startHosting, stopHosting, useHost } from '../lib/share';
 import { isNative } from '../lib/gps';
 import { useStore } from '../store/store';
+import { cloudUrl, normalizeDbUrl, setCloudUrl, testCloud } from '../lib/cloud';
 
 export function viewerBaseUrl(): string {
   const env = (import.meta.env.VITE_WEB_URL as string | undefined)?.trim();
@@ -17,7 +18,10 @@ export default function SharePanel() {
   const [code, setCode] = useState(h.code);
   const [copied, setCopied] = useState(false);
   const base = viewerBaseUrl();
-  const link = base ? `${base}${base.includes('?') ? '&' : '?'}sesja=${h.code}` : '';
+  const [db, setDb] = useState(cloudUrl() ?? '');
+  const [dbMsg, setDbMsg] = useState<string | null>(null);
+  const cloud = cloudUrl();
+  const link = base ? `${base}${base.includes('?') ? '&' : '?'}sesja=${h.code}${cloud ? '&db=' + encodeURIComponent(cloud.replace('https://', '')) : ''}` : '';
   const qr = useMemo(() => {
     if (!link) return '';
     const q = qrcode(0, 'M');
@@ -68,15 +72,23 @@ export default function SharePanel() {
               Rozpocznij udostępnianie
             </button>
           ) : (
-            <button className="danger" onClick={() => stopHosting()}>
-              Zatrzymaj udostępnianie
-            </button>
+            <>
+              <button className="danger" onClick={() => stopHosting()}>
+                Zatrzymaj udostępnianie
+              </button>
+              {cloud && (
+                <button onClick={() => stopHosting(true, true)} title="Usuwa pozycję, historię i zdjęcia tej sesji z bazy">
+                  Zatrzymaj i usuń z chmury
+                </button>
+              )}
+            </>
           )}
           <span className={'status s-' + h.status}>
             {h.status === 'on' ? `Aktywne · oglądających: ${h.viewers}` : h.status === 'starting' ? 'Uruchamiam…' : h.status === 'error' ? 'Błąd' : 'Wyłączone'}
           </span>
         </div>
         {h.message && <p className="warn-t">{h.message}</p>}
+        {on && cloud && h.cloud && <p className={h.cloud.ok ? 'ok small' : 'warn-t'}>Chmura: {h.cloud.msg}</p>}
       </section>
 
       {on && (
@@ -97,6 +109,42 @@ export default function SharePanel() {
           </div>
         </section>
       )}
+
+      <section className="box">
+        <h3>Podgląd przez chmurę (Firebase)</h3>
+        <p className="muted">
+          {cloud
+            ? 'Włączone: podgląd pokazuje ostatnią pozycję, historię i zdjęcia nawet wtedy, gdy ten telefon jest bez zasięgu albo wyłączony.'
+            : 'Wyłączone: podgląd działa tylko, gdy ta aplikacja jest otwarta i online. Wklej adres swojej bazy Firebase, żeby to zmienić (instrukcja w README).'}
+        </p>
+        <label className="field">
+          <span>Adres bazy Realtime Database</span>
+          <input id="db-url" value={db} onChange={(e) => setDb(e.target.value)} placeholder="https://twoj-projekt-default-rtdb.europe-west1.firebasedatabase.app" disabled={on} />
+        </label>
+        <div className="row wrap">
+          <button
+            disabled={on}
+            onClick={async () => {
+              if (!db.trim()) {
+                setCloudUrl(null);
+                setDbMsg('Chmura wyłączona.');
+                return;
+              }
+              const n = normalizeDbUrl(db);
+              if (!n) return setDbMsg('To nie wygląda na adres bazy Firebase (…firebaseio.com lub …firebasedatabase.app).');
+              setDbMsg('Sprawdzam bazę…');
+              const err = await testCloud(n);
+              if (err) return setDbMsg(err);
+              setCloudUrl(n);
+              setDb(n);
+              setDbMsg('Baza działa – zapisano.');
+            }}
+          >
+            Zapisz i sprawdź
+          </button>
+          {dbMsg && <span className="small">{dbMsg}</span>}
+        </div>
+      </section>
 
       <section className="box">
         <h3>Chcesz podejrzeć czyjąś sesję?</h3>
