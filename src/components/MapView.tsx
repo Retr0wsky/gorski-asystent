@@ -61,6 +61,8 @@ function Clicks() {
       if (!picking) return;
       const s = useStore.getState();
       s.setPicking(false);
+      s.setMapBig(false); // wróć do panelu z listą szlaków
+      s.setTab('trails');
       s.setStart({ lat: e.latlng.lat, lon: e.latlng.lng, label: 'Punkt z mapy', kind: 'map' });
     },
   });
