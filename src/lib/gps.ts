@@ -62,7 +62,7 @@ export async function watchGps(onFix: (f: Fix) => void, onError: (msg: string) =
         speed: pos.coords.speed,
         ts: pos.timestamp,
       }),
-    (err) => onError(err.code === 1 ? 'Brak zgody na lokalizację w przeglądarce.' : 'Brak sygnału GPS – spróbuj na zewnątrz.'),
+    (err) => onError(err.code === 1 ? 'Przeglądarka nie ma dostępu do lokalizacji.' : 'Brak sygnału GPS – spróbuj na zewnątrz.'),
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 3000 },
   );
   return () => navigator.geolocation.clearWatch(id);

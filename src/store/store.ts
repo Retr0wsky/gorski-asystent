@@ -5,7 +5,7 @@ import { db, uid, type Visit } from '../lib/db';
 import { bboxAround, haversine, lineLength, project, simplify, type LatLon, type Line } from '../lib/geo';
 import type { Fix } from '../lib/gps';
 import { walkRoute, type Approach } from '../lib/route';
-import { estimateMinutes, loadParks, loadPois, loadProfile, loadTrails, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
+import { setOverpassStatus, estimateMinutes, loadParks, loadPois, loadProfile, loadTrails, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
 
 export type Mode = 'live' | 'plan' | 'viewer';
 export type Tab = 'trails' | 'food' | 'sights' | 'start' | 'history' | 'share';
@@ -216,10 +216,16 @@ export const useStore = create<State>()(
         try {
           const parks = await loadParks(area).catch(() => [] as ParkArea[]);
           if (seq !== loadSeq) return;
-          set({ parks, loading: 'Wczytuję szlaki i okolicę…' });
-          const [trails, pois] = await Promise.all([loadTrails(area, parks), loadPois(area)]);
+          set({ parks, loading: 'Wczytuję szlaki…' });
+          const trails = await loadTrails(area, parks);
           if (seq !== loadSeq) return;
-          set({ trails, pois, loading: null });
+          set({ trails, loading: 'Wczytuję schroniska, knajpy i atrakcje…' });
+          const pois = await loadPois(area).catch(() => {
+            set({ error: 'Nie udało się wczytać knajp i atrakcji (serwer map przeciążony).' });
+            return [] as Poi[];
+          });
+          if (seq !== loadSeq) return;
+          set({ pois, loading: null });
           // profile wysokości dla najbliższych szlaków w tle
           const o = originOf(get()) ?? area.center;
           const near = trails
@@ -232,7 +238,7 @@ export const useStore = create<State>()(
           }
         } catch (e) {
           if (seq !== loadSeq) return;
-          set({ loading: null, error: navigator.onLine ? 'Nie udało się pobrać danych z mapy. Spróbuj ponownie za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
+          set({ loading: null, error: navigator.onLine ? 'Serwery map są teraz przeciążone. Spróbuj ponownie za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
         }
       },
 
@@ -397,3 +403,8 @@ function updateHike(f: Fix) {
     db.visits.update(h.visitId, { walkedM, progress: next.maxProgress, track: newTrack }).catch(() => {});
   }
 }
+
+// komunikat „próbuję innego serwera” w pasku ładowania
+setOverpassStatus((msg) => {
+  if (useStore.getState().loading) useStore.setState({ loading: msg });
+});

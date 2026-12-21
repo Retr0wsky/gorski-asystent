@@ -72,7 +72,21 @@ export default function TrailsPanel() {
           ))}
         </div>
       </div>
-      {!s.loading && !s.trails.length && !s.error && <Empty>{origin || s.area ? 'Brak znakowanych szlaków w tym obszarze. Zwiększ promień albo wybierz inne pasmo.' : 'Wybierz pasmo górskie, miejscowość lub włącz GPS, żeby zobaczyć szlaki.'}</Empty>}
+      {s.mode === 'live' && !s.gps && s.gpsError && !s.start && (
+        <div className="box">
+          <p className="warn-t">{s.gpsError}</p>
+          <p className="muted">
+            Zezwól stronie na lokalizację (ikona kłódki przy adresie → Lokalizacja). Na komputerze z Windows włącz też lokalizację w Ustawienia → Prywatność → Lokalizacja. Możesz też wybrać
+            miejsce ręcznie:
+          </p>
+          <div className="row wrap">
+            <button className="primary" onClick={() => { s.setMode('plan'); s.setTab('start'); }}>
+              Wpisz miejsce startu
+            </button>
+          </div>
+        </div>
+      )}
+      {!s.loading && !s.trails.length && !s.error && !(s.mode === 'live' && s.gpsError && !s.start) && <Empty>{origin || s.area ? 'Brak znakowanych szlaków w tym obszarze. Zwiększ promień albo wybierz inne pasmo.' : 'Wybierz pasmo górskie, miejscowość lub włącz GPS, żeby zobaczyć szlaki.'}</Empty>}
       <ul className="list">
         {list.map((x) => (
           <li key={x.trail.id}>

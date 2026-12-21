@@ -4,11 +4,14 @@ import { type BBox } from '../data/regions';
 import { feeForParkName, type ParkFee } from '../data/parks';
 import { chainJoin, haversine, lineLength, pointInRings, sample, simplify, stitch, type LatLon, type Line } from './geo';
 
+// Kilka publicznych serwerów Overpass – gdy jeden jest przeciążony (502/504/429), próbujemy następnego
 const OVERPASS = [
+  'https://overpass.kumi.systems/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
+let preferred = 0; // ostatnio działający serwer idzie pierwszy
 
 const DAY = 86400000;
 
@@ -26,22 +29,44 @@ function areaFilter(a: Area) {
 const bboxStr = (b: BBox) => b.map((v) => v.toFixed(4)).join(',');
 export const areaKey = (a: Area) => (a.kind === 'around' ? `a:${a.center.map((v) => v.toFixed(3)).join(',')}:${Math.round(a.radiusM! / 500)}` : `b:${bboxStr(a.bbox)}`);
 
-async function overpass(query: string, signal?: AbortSignal): Promise<any> {
+/** Zapytania idą po kolei (serwery limitują równoległe zapytania z jednego adresu) */
+let queue: Promise<unknown> = Promise.resolve();
+export let overpassStatus: ((msg: string) => void) | null = null;
+export const setOverpassStatus = (fn: ((msg: string) => void) | null) => (overpassStatus = fn);
+
+function overpass(query: string): Promise<any> {
+  const run = queue.then(() => overpassNow(query));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function overpassNow(query: string): Promise<any> {
   let lastErr: unknown;
-  for (const url of OVERPASS) {
-    try {
-      const r = await fetch(url, {
-        method: 'POST',
-        body: 'data=' + encodeURIComponent(query),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        signal,
-      });
-      if (!r.ok) throw new Error(`Overpass ${r.status}`);
-      return await r.json();
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') throw e;
-      lastErr = e;
+  for (let round = 0; round < 2; round++) {
+    for (let k = 0; k < OVERPASS.length; k++) {
+      const i = (preferred + k) % OVERPASS.length;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 45000);
+      try {
+        const r = await fetch(OVERPASS[i], {
+          method: 'POST',
+          body: 'data=' + encodeURIComponent(query),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          signal: ctrl.signal,
+        });
+        if (!r.ok) throw new Error(`Overpass ${r.status}`);
+        const j = await r.json();
+        if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark) && !j.elements?.length) throw new Error(j.remark);
+        preferred = i;
+        return j;
+      } catch (e) {
+        lastErr = e;
+        overpassStatus?.('Serwer map jest przeciążony – próbuję innego…');
+      } finally {
+        clearTimeout(timer);
+      }
     }
+    await new Promise((r) => setTimeout(r, 3000));
   }
   throw lastErr ?? new Error('Brak połączenia z serwerem map');
 }
