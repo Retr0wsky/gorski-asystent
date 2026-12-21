@@ -1,0 +1,95 @@
+# Buduje stronę WWW (GitHub Pages – podgląd dla iPhone'a) oraz plik APK na Androida.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # adres strony z podglądem – trafia do aplikacji Android (link i kod QR w zakładce „Udostępnij”)
+  VITE_WEB_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+  # opcjonalnie: adres bazy Firebase (Settings → Secrets and variables → Actions → Variables)
+  VITE_SYNC_URL: ${{ vars.VITE_SYNC_URL }}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # gotowe dane pasm z nocnego workflow „Dane pasm” (jeśli jeszcze nie ma – aplikacja użyje Overpass)
+      - uses: actions/cache/restore@v4
+        with:
+          path: public/data
+          key: region-data-${{ github.run_id }}
+          restore-keys: region-data-
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # Android SDK jest już zainstalowany na serwerze GitHuba – akceptujemy tylko licencje
+      - name: Licencje Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: npm ci
+      - run: npm run build
+      - name: Projekt Android
+        run: |
+          # dane pasm aplikacja pobiera ze strony WWW (i trzyma w pamięci telefonu) – nie pakujemy ich do APK
+          rm -rf dist/data
+          [ -d android ] || npx cap add android
+          node scripts/android-setup.mjs
+          npx cap sync android
+      # pamięć podręczna Gradle – kolejne budowania nie pobierają wszystkiego od nowa
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Stały klucz podpisu (aktualizacje bez odinstalowania)
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
+      - name: Budowanie APK
+        run: |
+          cd android
+          chmod +x gradlew
+          # serwer Maven Central czasem odpowiada 429 (za dużo zapytań) – ponawiamy do 4 razy
+          for i in 1 2 3 4; do
+            ./gradlew assembleDebug --no-daemon && break
+            if [ $i = 4 ]; then exit 1; fi
+            echo "Ponawiam za $((i*45)) s..."; sleep $((i*45))
+          done
+          cp app/build/outputs/apk/debug/app-debug.apk ../gorski-asystent.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gorski-asystent-apk
+          path: gorski-asystent.apk
