@@ -1,0 +1,399 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { bboxCenter, regionById, regionForPoint } from '../data/regions';
+import { db, uid, type Visit } from '../lib/db';
+import { bboxAround, haversine, lineLength, project, simplify, type LatLon, type Line } from '../lib/geo';
+import type { Fix } from '../lib/gps';
+import { walkRoute, type Approach } from '../lib/route';
+import { estimateMinutes, loadParks, loadPois, loadProfile, loadTrails, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
+
+export type Mode = 'live' | 'plan' | 'viewer';
+export type Tab = 'trails' | 'food' | 'sights' | 'start' | 'history' | 'share';
+
+export interface StartPoint {
+  lat: number;
+  lon: number;
+  label: string;
+  kind: 'gps' | 'place' | 'parking' | 'stay' | 'region' | 'map';
+}
+
+export interface Hike {
+  visitId: string;
+  trailId: string;
+  trailName: string;
+  color: string;
+  line: Line;
+  sStart: number;
+  sTarget: number;
+  totalM: number;
+  startedAt: number;
+  track: [number, number, number][];
+  walkedM: number;
+  doneM: number;
+  progress: number;
+  maxProgress: number;
+  offTrailM: number;
+  etaMin: number;
+  finished: boolean;
+  ascent?: number;
+  descent?: number;
+}
+
+export interface Filters {
+  maxKm: number; // 0 = bez limitu
+  diff: number[]; // dozwolone poziomy
+  freeOnly: boolean;
+}
+
+interface State {
+  mode: Mode;
+  regionId: string | null;
+  start: StartPoint | null;
+  radiusKm: number;
+  gps: Fix | null;
+  gpsError: string | null;
+  area: Area | null;
+  loading: string | null;
+  error: string | null;
+  fromCache: boolean;
+  trails: Trail[];
+  pois: Poi[];
+  parks: ParkArea[];
+  profiles: Record<string, Profile>;
+  selectedTrailId: string | null;
+  selectedPoiId: string | null;
+  tab: Tab;
+  mapBig: boolean;
+  filters: Filters;
+  hike: Hike | null;
+  /** pozycja na mapie do której przewinąć */
+  focus: { lat: number; lon: number; zoom?: number; t: number } | null;
+  /** tryb wskazywania punktu startowego na mapie */
+  picking: boolean;
+  setPicking: (b: boolean) => void;
+  /** dodatkowa warstwa na mapie (np. trasa z historii) */
+  overlay: { lines: Line[]; track?: Line; color?: string; label: string } | null;
+  /** dojście od punktu startowego do wybranego szlaku */
+  approach: (Approach & { key: string }) | null;
+  loadApproach: (trailId: string) => Promise<void>;
+  setOverlay: (o: State['overlay']) => void;
+  // ——— akcje ———
+  setMode: (m: Mode) => void;
+  setRegion: (id: string | null) => void;
+  setStart: (s: StartPoint | null) => void;
+  setRadius: (km: number) => void;
+  setGps: (f: Fix | null, err?: string | null) => void;
+  loadArea: (force?: boolean) => Promise<void>;
+  ensureProfile: (trailId: string) => Promise<void>;
+  selectTrail: (id: string | null, focus?: boolean) => void;
+  selectPoi: (id: string | null, focus?: boolean) => void;
+  setTab: (t: Tab) => void;
+  setMapBig: (b: boolean) => void;
+  setFilters: (f: Partial<Filters>) => void;
+  setFocus: (lat: number, lon: number, zoom?: number) => void;
+  startHike: (trail: Trail, reverse?: boolean) => Promise<void>;
+  stopHike: (completed: boolean) => Promise<void>;
+}
+
+/** Punkt, od którego liczymy odległości (start: parking/hotel/GPS) */
+export function originOf(s: Pick<State, 'mode' | 'start' | 'gps'>): LatLon | null {
+  if (s.start && s.start.kind !== 'region') return [s.start.lat, s.start.lon];
+  if (s.mode === 'live' && s.gps) return [s.gps.lat, s.gps.lon];
+  // całe pasmo bez konkretnego punktu – brak punktu odniesienia dla odległości
+  return null;
+}
+
+let loadSeq = 0;
+let lastSave = 0;
+
+export const useStore = create<State>()(
+  persist(
+    (set, get) => ({
+      mode: 'live',
+      regionId: null,
+      start: null,
+      radiusKm: 6,
+      gps: null,
+      gpsError: null,
+      area: null,
+      loading: null,
+      error: null,
+      fromCache: false,
+      trails: [],
+      pois: [],
+      parks: [],
+      profiles: {},
+      selectedTrailId: null,
+      selectedPoiId: null,
+      tab: 'trails',
+      mapBig: false,
+      filters: { maxKm: 0, diff: [1, 2, 3, 4], freeOnly: false },
+      hike: null,
+      focus: null,
+      picking: false,
+      setPicking: (picking) => set({ picking }),
+      overlay: null,
+      setOverlay: (overlay) => set({ overlay }),
+      approach: null,
+      loadApproach: async (trailId) => {
+        const s = get();
+        const t = s.trails.find((x) => x.id === trailId);
+        const o = originOf(s);
+        if (!t || !o) {
+          set({ approach: null });
+          return;
+        }
+        const pr = project(o, t.main);
+        const key = `${trailId}|${o[0].toFixed(4)},${o[1].toFixed(4)}`;
+        if (s.approach?.key === key) return;
+        if (pr.dist < 40 || pr.dist > 20000) {
+          set({ approach: null });
+          return;
+        }
+        const a = await walkRoute(o, pr.point);
+        if (get().selectedTrailId === trailId) set({ approach: { ...a, key } });
+      },
+
+      setMode: (mode) => {
+        set({ mode, selectedTrailId: null, selectedPoiId: null });
+        if (mode === 'live') {
+          set({ start: null, regionId: null, area: null });
+        }
+      },
+      setRegion: (id) => {
+        const r = regionById(id);
+        set({ regionId: id, mode: 'plan', selectedTrailId: null, selectedPoiId: null });
+        if (r) {
+          const [lat, lon] = bboxCenter(r.bbox);
+          set({ start: { lat, lon, label: r.name, kind: 'region' }, area: null });
+          get().setFocus(lat, lon, 11);
+          get().loadArea(true);
+        }
+      },
+      setStart: (s) => {
+        const prev = get().start;
+        set({ start: s });
+        if (s) {
+          const r = regionForPoint(s.lat, s.lon);
+          if (r && s.kind !== 'region') set({ regionId: r.id });
+          get().setFocus(s.lat, s.lon, 14);
+          // przeładuj dane, jeśli punkt jest daleko od obecnego obszaru
+          const a = get().area;
+          const far = !a || haversine(a.center, [s.lat, s.lon]) > (a.radiusM ?? 4000) * 0.5 || prev?.kind === 'region';
+          if (far && s.kind !== 'parking') get().loadArea(true);
+        }
+      },
+      setRadius: (km) => {
+        set({ radiusKm: km });
+        get().loadArea(true);
+      },
+      setGps: (gps, err = null) => {
+        set({ gps, gpsError: err });
+        if (!gps) return;
+        const s = get();
+        if (s.mode === 'live' && !s.start) {
+          const a = s.area;
+          if (!a || (a.kind === 'around' && haversine(a.center, [gps.lat, gps.lon]) > (a.radiusM ?? 5000) * 0.4)) s.loadArea();
+        }
+        if (s.hike) updateHike(gps);
+      },
+
+      loadArea: async (force = false) => {
+        const s = get();
+        const r = regionById(s.regionId);
+        let area: Area | null = null;
+        if (s.start?.kind === 'region' && r) {
+          area = { kind: 'bbox', bbox: r.bbox, center: bboxCenter(r.bbox) };
+        } else {
+          const o = originOf(s);
+          if (!o) return;
+          const radiusM = s.radiusKm * 1000;
+          area = { kind: 'around', center: o, radiusM, bbox: bboxAround(o, radiusM) };
+        }
+        if (!force && s.area && JSON.stringify(s.area) === JSON.stringify(area)) return;
+        const seq = ++loadSeq;
+        set({ area, loading: 'Wczytuję parki narodowe…', error: null });
+        try {
+          const parks = await loadParks(area).catch(() => [] as ParkArea[]);
+          if (seq !== loadSeq) return;
+          set({ parks, loading: 'Wczytuję szlaki i okolicę…' });
+          const [trails, pois] = await Promise.all([loadTrails(area, parks), loadPois(area)]);
+          if (seq !== loadSeq) return;
+          set({ trails, pois, loading: null });
+          // profile wysokości dla najbliższych szlaków w tle
+          const o = originOf(get()) ?? area.center;
+          const near = trails
+            .map((t) => ({ t, d: project(o, t.main).dist }))
+            .sort((a, b) => a.d - b.d)
+            .slice(0, 10);
+          for (const { t } of near) {
+            if (seq !== loadSeq) break;
+            await get().ensureProfile(t.id);
+          }
+        } catch (e) {
+          if (seq !== loadSeq) return;
+          set({ loading: null, error: navigator.onLine ? 'Nie udało się pobrać danych z mapy. Spróbuj ponownie za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
+        }
+      },
+
+      ensureProfile: async (id) => {
+        if (get().profiles[id]) return;
+        const t = get().trails.find((x) => x.id === id);
+        if (!t) return;
+        try {
+          const p = await loadProfile(t);
+          set({ profiles: { ...get().profiles, [id]: p } });
+        } catch {
+          /* bez profilu */
+        }
+      },
+
+      selectTrail: (id, focus = true) => {
+        set({ selectedTrailId: id, selectedPoiId: null });
+        if (id) {
+          get().ensureProfile(id);
+          if (focus) {
+            const t = get().trails.find((x) => x.id === id);
+            if (t) {
+              const mid = t.main[Math.floor(t.main.length / 2)];
+              get().setFocus(mid[0], mid[1], -1); // -1 = dopasuj do szlaku
+            }
+          }
+        }
+      },
+      selectPoi: (id, focus = true) => {
+        set({ selectedPoiId: id });
+        const p = get().pois.find((x) => x.id === id);
+        if (p && focus) get().setFocus(p.lat, p.lon, 16);
+      },
+      setTab: (tab) => set({ tab }),
+      setMapBig: (mapBig) => set({ mapBig }),
+      setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
+      setFocus: (lat, lon, zoom) => set({ focus: { lat, lon, zoom, t: Date.now() } }),
+
+      startHike: async (trail, reverse) => {
+        const s = get();
+        const line = trail.main;
+        const L = lineLength(line);
+        const pos = s.gps ? ([s.gps.lat, s.gps.lon] as LatLon) : originOf(s);
+        // punkt wejścia na szlak = rzut pozycji; cel = dalszy koniec (albo odwrotnie)
+        const sStart = pos ? project(pos, line).along : 0;
+        let sTarget = sStart < L / 2 ? L : 0;
+        if (reverse) sTarget = sTarget === L ? 0 : L;
+        if (trail.roundtrip) sTarget = sStart < L / 2 ? L : 0;
+        const totalM = Math.max(1, Math.abs(sTarget - sStart));
+        const prof = s.profiles[trail.id];
+        const share = totalM / Math.max(1, L);
+        const visit: Visit = {
+          id: uid(),
+          type: 'trail',
+          refId: trail.id,
+          name: trail.name,
+          color: trail.color,
+          regionId: s.regionId ?? undefined,
+          startedAt: Date.now(),
+          plannedM: totalM,
+          walkedM: 0,
+          progress: 0,
+          track: [],
+          geometry: [simplify(line, 2)],
+        };
+        await db.visits.put(visit);
+        set({
+          hike: {
+            visitId: visit.id,
+            trailId: trail.id,
+            trailName: trail.name,
+            color: trail.color,
+            line,
+            sStart,
+            sTarget,
+            totalM,
+            startedAt: Date.now(),
+            track: [],
+            walkedM: 0,
+            doneM: 0,
+            progress: 0,
+            maxProgress: 0,
+            offTrailM: 0,
+            etaMin: estimateMinutes(totalM, prof ? prof.ascent * share : undefined, prof ? prof.descent * share : undefined),
+            finished: false,
+            ascent: prof ? prof.ascent * share : undefined,
+            descent: prof ? prof.descent * share : undefined,
+          },
+          selectedTrailId: trail.id,
+          mode: s.mode === 'viewer' ? 'live' : s.mode,
+        });
+        if (s.gps) updateHike(s.gps);
+      },
+
+      stopHike: async (completed) => {
+        const h = get().hike;
+        if (!h) return;
+        await db.visits.update(h.visitId, {
+          endedAt: Date.now(),
+          walkedM: h.walkedM,
+          progress: completed ? Math.max(h.maxProgress, 1) : h.maxProgress,
+          track: h.track,
+          completed,
+        });
+        set({ hike: null });
+      },
+    }),
+    {
+      name: 'gorski-asystent',
+      partialize: (s) => ({
+        mode: s.mode === 'viewer' ? 'live' : s.mode,
+        regionId: s.regionId,
+        start: s.start,
+        radiusKm: s.radiusKm,
+        filters: s.filters,
+        hike: s.hike,
+      }),
+    },
+  ),
+);
+
+function updateHike(f: Fix) {
+  const s = useStore.getState();
+  const h = s.hike;
+  if (!h) return;
+  const p: LatLon = [f.lat, f.lon];
+  const track = h.track;
+  const last = track[track.length - 1];
+  let walkedM = h.walkedM;
+  let newTrack = track;
+  if (f.acc <= 60) {
+    const d = last ? haversine([last[0], last[1]], p) : Infinity;
+    if (!last || d >= Math.max(8, f.acc * 0.5)) {
+      if (last && d < 500) walkedM += d; // odrzuć skoki GPS
+      newTrack = track.concat([[+f.lat.toFixed(6), +f.lon.toFixed(6), f.ts]]);
+    }
+  }
+  const pr = project(p, h.line);
+  const dir = h.sTarget >= h.sStart ? 1 : -1;
+  const doneM = Math.max(0, Math.min(h.totalM, (pr.along - h.sStart) * dir));
+  const progress = doneM / h.totalM;
+  const remaining = h.totalM - doneM;
+  const elapsedMin = (Date.now() - h.startedAt) / 60000;
+  const share = remaining / h.totalM;
+  let etaMin = estimateMinutes(remaining, h.ascent != null ? h.ascent * share : undefined, h.descent != null ? h.descent * share : undefined);
+  if (elapsedMin > 15 && doneM > 800) etaMin = (remaining / doneM) * elapsedMin * 0.6 + etaMin * 0.4;
+  const finished = remaining < 60 && pr.dist < 80;
+  const next: Hike = {
+    ...h,
+    track: newTrack,
+    walkedM,
+    doneM: finished ? h.totalM : doneM,
+    progress: finished ? 1 : progress,
+    maxProgress: Math.max(h.maxProgress, finished ? 1 : progress),
+    offTrailM: pr.dist,
+    etaMin,
+    finished: h.finished || finished,
+  };
+  useStore.setState({ hike: next });
+  if (Date.now() - lastSave > 20000) {
+    lastSave = Date.now();
+    db.visits.update(h.visitId, { walkedM, progress: next.maxProgress, track: newTrack }).catch(() => {});
+  }
+}

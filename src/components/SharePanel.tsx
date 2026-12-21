@@ -1,0 +1,107 @@
+import { useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
+import { newCode, startHosting, stopHosting, useHost } from '../lib/share';
+import { isNative } from '../lib/gps';
+import { useStore } from '../store/store';
+
+export function viewerBaseUrl(): string {
+  const env = (import.meta.env.VITE_WEB_URL as string | undefined)?.trim();
+  if (isNative()) return env || '';
+  return env || location.origin + location.pathname;
+}
+
+export default function SharePanel() {
+  const h = useHost();
+  const setMode = useStore((s) => s.setMode);
+  const [pwd, setPwd] = useState(h.password);
+  const [code, setCode] = useState(h.code);
+  const [copied, setCopied] = useState(false);
+  const base = viewerBaseUrl();
+  const link = base ? `${base}${base.includes('?') ? '&' : '?'}sesja=${h.code}` : '';
+  const qr = useMemo(() => {
+    if (!link) return '';
+    const q = qrcode(0, 'M');
+    q.addData(link);
+    q.make();
+    return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  }, [link]);
+  const on = h.status === 'on' || h.status === 'starting';
+
+  const copy = async () => {
+    const text = `Podgląd mojej wycieczki: ${link}\nKod sesji: ${h.code}\nHasło: ${h.password}`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Górski Asystent – podgląd', text });
+      else {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+    } catch {
+      /* anulowano */
+    }
+  };
+
+  return (
+    <div className="panel-inner">
+      <section className="box">
+        <h3>Udostępnij podgląd na żywo</h3>
+        <p className="muted">
+          Osoba z iPhone’em (lub dowolnym komputerem) otwiera stronę, wpisuje kod sesji i hasło i widzi Twoją pozycję, wybrany szlak, postęp trasy, historię i zdjęcia. Aplikacja musi być
+          otwarta i mieć internet.
+        </p>
+        <label className="field">
+          <span>Kod sesji</span>
+          <div className="row">
+            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))} disabled={on} className="mono" />
+            <button onClick={() => setCode(newCode())} disabled={on}>
+              Nowy
+            </button>
+          </div>
+        </label>
+        <label className="field">
+          <span>Hasło (min. 4 znaki)</span>
+          <input type="password" id="share-password" value={pwd} onChange={(e) => setPwd(e.target.value)} disabled={on} autoComplete="new-password" />
+        </label>
+        <div className="row wrap">
+          {!on ? (
+            <button className="primary" disabled={pwd.length < 4 || code.length < 4} onClick={() => startHosting(code, pwd)}>
+              Rozpocznij udostępnianie
+            </button>
+          ) : (
+            <button className="danger" onClick={() => stopHosting()}>
+              Zatrzymaj udostępnianie
+            </button>
+          )}
+          <span className={'status s-' + h.status}>
+            {h.status === 'on' ? `Aktywne · oglądających: ${h.viewers}` : h.status === 'starting' ? 'Uruchamiam…' : h.status === 'error' ? 'Błąd' : 'Wyłączone'}
+          </span>
+        </div>
+        {h.message && <p className="warn-t">{h.message}</p>}
+      </section>
+
+      {on && (
+        <section className="box share-card">
+          {qr ? <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+          <div>
+            <p>
+              Kod: <b className="mono big">{h.code}</b>
+            </p>
+            {link ? (
+              <p className="break">
+                Link: <a href={link}>{link}</a>
+              </p>
+            ) : (
+              <p className="warn-t">Brak adresu strony podglądu – ustaw VITE_WEB_URL podczas budowania aplikacji (patrz README).</p>
+            )}
+            <button onClick={copy}>{copied ? 'Skopiowano' : 'Wyślij link, kod i hasło'}</button>
+          </div>
+        </section>
+      )}
+
+      <section className="box">
+        <h3>Chcesz podejrzeć czyjąś sesję?</h3>
+        <button onClick={() => setMode('viewer')}>Dołącz do sesji (kod + hasło)</button>
+      </section>
+    </div>
+  );
+}
