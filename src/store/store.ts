@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { bboxCenter, regionById, regionForPoint } from '../data/regions';
+import { bboxCenter, nearestRegion, regionById, regionForPoint } from '../data/regions';
 import { db, uid, type Visit } from '../lib/db';
 import { bboxAround, haversine, lineLength, project, simplify, type LatLon, type Line } from '../lib/geo';
 import type { Fix } from '../lib/gps';
 import { walkRoute, type Approach } from '../lib/route';
-import { setOverpassStatus, estimateMinutes, areaKey, loadAreaData, loadPois, loadProfile, loadProfiles, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
+import { OutsideMountains, setOverpassStatus, estimateMinutes, areaKey, loadAreaData, loadPois, loadProfile, loadProfiles, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
 
 export type Mode = 'live' | 'plan' | 'viewer';
 export type Tab = 'trails' | 'food' | 'sights' | 'start' | 'history' | 'share';
@@ -78,6 +78,8 @@ interface State {
   ensureStartPois: () => Promise<void>;
   /** informacja o źródle danych */
   dataInfo: string | null;
+  /** jesteś poza pasmami górskimi – najbliższe pasmo */
+  outside: { id: string; name: string; km: number } | null;
   /** dojście od punktu startowego do wybranego szlaku */
   approach: (Approach & { key: string }) | null;
   loadApproach: (trailId: string) => Promise<void>;
@@ -142,6 +144,7 @@ export const useStore = create<State>()(
       approach: null,
       startPoisFor: null,
       dataInfo: null,
+      outside: null,
       loadApproach: async (trailId) => {
         const s = get();
         const t = s.trails.find((x) => x.id === trailId);
@@ -222,7 +225,7 @@ export const useStore = create<State>()(
         }
         if (!force && s.area && JSON.stringify(s.area) === JSON.stringify(area)) return;
         const seq = ++loadSeq;
-        set({ area, loading: 'Wczytuję dane…', error: null, startPoisFor: null });
+        set({ area, loading: 'Wczytuję dane…', error: null, startPoisFor: null, outside: null });
         try {
           const d = await loadAreaData(area, s.start?.kind === 'region' ? s.regionId : null, (msg) => seq === loadSeq && set({ loading: msg }));
           if (seq !== loadSeq) return;
@@ -259,6 +262,11 @@ export const useStore = create<State>()(
           }
         } catch (e) {
           if (seq !== loadSeq) return;
+          if (e instanceof OutsideMountains) {
+            const n = nearestRegion(area.center[0], area.center[1]);
+            set({ loading: null, trails: [], pois: [], parks: [], outside: n ? { id: n.region.id, name: n.region.name, km: Math.round(n.km) } : null });
+            return;
+          }
           set({ loading: null, error: navigator.onLine ? 'Serwery map na żywo nie odpowiadają. W górach aplikacja korzysta z gotowych danych pasm – wybierz pasmo w trybie Planowanie albo spróbuj za chwilę.' : 'Brak internetu – nie ma zapisanych danych dla tego obszaru.' });
         }
       },

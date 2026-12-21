@@ -61,3 +61,18 @@ export const bboxCenter = (b: BBox): [number, number] => [(b[0] + b[2]) / 2, (b[
 export function regionForPoint(lat: number, lon: number): Region | undefined {
   return REGIONS.find((r) => r.id !== 'swietokrzyskie-cale' && lat >= r.bbox[0] && lat <= r.bbox[2] && lon >= r.bbox[1] && lon <= r.bbox[3]);
 }
+
+/** Najbliższe pasmo i odległość do jego granic (km) – podpowiedź, gdy jesteś poza górami */
+export function nearestRegion(lat: number, lon: number): { region: Region; km: number } | null {
+  let best: { region: Region; km: number } | null = null;
+  for (const r of REGIONS) {
+    if (r.id === 'swietokrzyskie-cale') continue;
+    const cl = Math.min(Math.max(lat, r.bbox[0]), r.bbox[2]);
+    const co = Math.min(Math.max(lon, r.bbox[1]), r.bbox[3]);
+    const dy = (lat - cl) * 111.2;
+    const dx = (lon - co) * 111.3 * Math.cos((lat * Math.PI) / 180);
+    const km = Math.hypot(dx, dy);
+    if (!best || km < best.km) best = { region: r, km };
+  }
+  return best;
+}

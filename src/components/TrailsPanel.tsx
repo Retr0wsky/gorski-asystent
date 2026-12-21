@@ -5,6 +5,7 @@ import { trailStat, poisNearLine, poisNearPoint, osmLink, mapsLink, type TrailSt
 import { fmtDuration, fmtKm, sample } from '../lib/geo';
 const WeatherCard = lazy(() => import('./WeatherCard'));
 import OfflineButton from './OfflineButton';
+import { OutsideBox, RadiusSlider } from './AreaControls';
 import { DIFF_LABEL, type Difficulty } from '../lib/osm';
 import { feeLabel } from '../data/parks';
 import { Diff, ElevationChart, Empty, Stat, Swatch } from './ui';
@@ -43,7 +44,9 @@ export default function TrailsPanel() {
 
   return (
     <div className="panel-inner">
+      <OutsideBox />
       <div className="filters">
+        <RadiusSlider />
         <input className="search" placeholder="Szukaj szlaku, koloru, szczytu…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="row wrap">
           <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sortowanie">
@@ -89,7 +92,7 @@ export default function TrailsPanel() {
           </div>
         </div>
       )}
-      {!s.loading && !s.trails.length && !s.error && !(s.mode === 'live' && s.gpsError && !s.start) && <Empty>{origin || s.area ? 'Brak znakowanych szlaków w tym obszarze. Zwiększ promień albo wybierz inne pasmo.' : 'Wybierz pasmo górskie, miejscowość lub włącz GPS, żeby zobaczyć szlaki.'}</Empty>}
+      {!s.loading && !s.trails.length && !s.error && !s.outside && !(s.mode === 'live' && s.gpsError && !s.start) && <Empty>{origin || s.area ? 'Brak znakowanych szlaków w tym obszarze. Zwiększ promień albo wybierz inne pasmo.' : 'Wybierz pasmo górskie, miejscowość lub włącz GPS, żeby zobaczyć szlaki.'}</Empty>}
       <ul className="list">
         {list.map((x) => (
           <li key={x.trail.id}>

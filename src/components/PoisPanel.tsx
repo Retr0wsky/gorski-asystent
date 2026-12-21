@@ -10,6 +10,7 @@ import { mapsLink } from '../lib/stats';
 import { db, uid } from '../lib/db';
 import { invalidateSharedHistory } from '../lib/share';
 import { Empty } from './ui';
+import { OutsideBox, RadiusSlider } from './AreaControls';
 
 export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
   const s = useCalmStore();
@@ -37,7 +38,9 @@ export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
 
   return (
     <div className="panel-inner">
+      <OutsideBox />
       <div className="filters">
+        <RadiusSlider />
         <input className="search" placeholder={group === 'food' ? 'Szukaj knajpy, schroniska…' : 'Szukaj szczytu, zamku, wodospadu…'} value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="row wrap">
           <button className={'toggle' + (!kind ? ' on' : '')} onClick={() => setKind('')}>
@@ -50,7 +53,7 @@ export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
           ))}
         </div>
       </div>
-      {!s.loading && !list.length && <Empty>{group === 'food' ? 'Brak lokali w tym obszarze.' : 'Brak ciekawych miejsc w tym obszarze.'}</Empty>}
+      {!s.loading && !list.length && !s.outside && <Empty>{group === 'food' ? 'Brak lokali w tym obszarze.' : 'Brak ciekawych miejsc w tym obszarze.'}</Empty>}
       <ul className="list">
         {list.map(({ p, d }) => (
           <li key={p.id}>

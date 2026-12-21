@@ -159,36 +159,36 @@ function regionsFor(b: BBox): string[] {
   return REGIONS.filter((r) => r.id !== 'swietokrzyskie-cale' && !(r.bbox[2] < b[0] || r.bbox[0] > b[2] || r.bbox[3] < b[1] || r.bbox[1] > b[3])).map((r) => r.id);
 }
 
-/** Najpierw gotowe pliki pasm (szybko), w razie braku – Overpass */
+/** Poza pasmami górskimi aplikacja niczego nie szuka */
+export class OutsideMountains extends Error {}
+
+/** Gotowe pliki pasm (szybko); Overpass tylko awaryjnie, gdy pliku pasma jeszcze nie ma */
 export async function loadAreaData(area: Area, regionId: string | null, onStatus: (s: string) => void): Promise<LoadedArea> {
-  try {
-    const ids = area.kind === 'bbox' && regionId ? [regionId] : regionsFor(area.bbox);
-    if (ids.length) {
-      onStatus('Wczytuję dane pasma…');
-      const files = await Promise.all(ids.map(loadRegionFile));
-      const parks = new Map<string, ParkArea>();
-      const trails = new Map<string, Trail>();
-      const pois = new Map<string, Poi>();
-      for (const f of files) {
-        const h = hydrate(f);
-        h.parks.forEach((p) => parks.set(p.name, p));
-        h.trails.forEach((t) => trails.has(t.id) || trails.set(t.id, t));
-        h.pois.forEach((p) => pois.set(p.id, p));
-      }
-      let T = [...trails.values()];
-      let P = [...pois.values()];
-      if (area.kind === 'around') {
-        const R = area.radiusM!;
-        T = T.filter((t) => project(area.center, t.main).dist <= R || t.lines.some((l) => project(area.center, l).dist <= R));
-        P = P.filter((p) => haversine(area.center, [p.lat, p.lon]) <= R);
-        // punkt poza pasmami (np. miasto obok) – nic nie znaleziono w plikach → Overpass
-        if (!T.length && !P.length) throw new Error('poza pasmami');
-      }
-      const builtAt = files.map((f) => f.builtAt).sort()[0];
-      return { parks: [...parks.values()], trails: T, pois: P, complete: true, source: 'pliki', builtAt };
+  const ids = area.kind === 'bbox' && regionId ? [regionId] : regionsFor(area.bbox);
+  if (!ids.length) throw new OutsideMountains('poza pasmami');
+  onStatus('Wczytuję dane pasma…');
+  // brak jednego pliku (np. sąsiednie pasmo) nie psuje reszty
+  const settled = await Promise.allSettled(ids.map(loadRegionFile));
+  const files = settled.filter((r): r is PromiseFulfilledResult<RegionData> => r.status === 'fulfilled').map((r) => r.value);
+  if (files.length) {
+    const parks = new Map<string, ParkArea>();
+    const trails = new Map<string, Trail>();
+    const pois = new Map<string, Poi>();
+    for (const f of files) {
+      const h = hydrate(f);
+      h.parks.forEach((p) => parks.set(p.name, p));
+      h.trails.forEach((t) => trails.has(t.id) || trails.set(t.id, t));
+      h.pois.forEach((p) => pois.set(p.id, p));
     }
-  } catch {
-    /* zapas: Overpass */
+    let T = [...trails.values()];
+    let P = [...pois.values()];
+    if (area.kind === 'around') {
+      const R = area.radiusM!;
+      T = T.filter((t) => t.lines.some((l) => project(area.center, l).dist <= R));
+      P = P.filter((p) => haversine(area.center, [p.lat, p.lon]) <= R);
+    }
+    const builtAt = files.map((f) => f.builtAt).sort()[0];
+    return { parks: [...parks.values()], trails: T, pois: P, complete: true, source: 'pliki', builtAt };
   }
   onStatus('Wczytuję parki narodowe…');
   const parks = await loadParks(area).catch(() => [] as ParkArea[]);

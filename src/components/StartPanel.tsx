@@ -5,6 +5,7 @@ import { geocode, poiSubtitle, type GeoResult, type Poi } from '../lib/osm';
 import { fmtKm, haversine } from '../lib/geo';
 import { regionById } from '../data/regions';
 import { OfflinePacks } from './OfflineButton';
+import { RadiusSlider } from './AreaControls';
 import { storageInfo } from '../lib/offline';
 import { useEffect } from 'react';
 
@@ -78,16 +79,7 @@ export default function StartPanel({ onPickRegion }: { onPickRegion: () => void 
           <button onClick={onPickRegion}>{regionById(s.regionId)?.name ?? 'Wybierz pasmo'}</button>
           {s.start && s.mode === 'live' && <button onClick={() => s.setStart(null)}>Wróć do GPS</button>}
         </div>
-        <label className="row">
-          <span>Promień wyszukiwania</span>
-          <select value={s.radiusKm} onChange={(e) => s.setRadius(+e.target.value)} disabled={s.start?.kind === 'region'}>
-            {[3, 6, 10, 15, 25].map((k) => (
-              <option key={k} value={k}>
-                {k} km
-              </option>
-            ))}
-          </select>
-        </label>
+        <RadiusSlider />
       </section>
 
       <form className="box" onSubmit={search}>
