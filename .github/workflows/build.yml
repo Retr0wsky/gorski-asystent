@@ -16,7 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # adres strony z podglądem – trafia do aplikacji Android (link i kod QR w zakładce „Udostępnij”)
   VITE_WEB_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
 
 jobs:
@@ -52,7 +51,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      # Android SDK jest już zainstalowany na serwerze GitHuba – akceptujemy tylko licencje
+      - name: Licencje Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - run: npm ci
       - run: npm run build
       - name: Projekt Android
@@ -60,7 +61,7 @@ jobs:
           [ -d android ] || npx cap add android
           node scripts/android-setup.mjs
           npx cap sync android
-      - name: Stały klucz podpisu (aktualizacje bez odinstalowania)
+      - name: Stały klucz podpisu
         run: |
           mkdir -p ~/.android
           cp signing/debug.keystore ~/.android/debug.keystore
