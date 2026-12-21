@@ -188,9 +188,12 @@ export const useStore = create<State>()(
         get().loadArea(true);
       },
       setGps: (gps, err = null) => {
+        const first = !get().gps;
         set({ gps, gpsError: err });
         if (!gps) return;
         const s = get();
+        // pierwszy odczyt GPS w trybie „na żywo” – pokaż mapę wokół mnie
+        if (first && s.mode === 'live' && !s.start) s.setFocus(gps.lat, gps.lon, 13);
         if (s.mode === 'live' && !s.start) {
           const a = s.area;
           if (!a || (a.kind === 'around' && haversine(a.center, [gps.lat, gps.lon]) > (a.radiusM ?? 5000) * 0.4)) s.loadArea();
@@ -221,7 +224,14 @@ export const useStore = create<State>()(
           if (seq !== loadSeq) return;
           set({ trails, loading: 'Wczytuję schroniska, knajpy i atrakcje…' });
           const pois = await loadPois(area).catch(() => {
-            set({ error: 'Nie udało się wczytać knajp i atrakcji (serwer map przeciążony).' });
+            set({ error: 'Nie udało się wczytać knajp i atrakcji (serwer map przeciążony). Ponowię za chwilę…' });
+            // automatyczna ponowna próba za 20 s
+            setTimeout(() => {
+              if (seq !== loadSeq) return;
+              loadPois(area)
+                .then((p) => seq === loadSeq && set({ pois: p, error: null }))
+                .catch(() => seq === loadSeq && set({ error: 'Nie udało się wczytać knajp i atrakcji. Kliknij „Ponów”.' }));
+            }, 20000);
             return [] as Poi[];
           });
           if (seq !== loadSeq) return;
