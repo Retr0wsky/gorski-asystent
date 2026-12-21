@@ -8,7 +8,7 @@ import { useStore } from '../store/store';
 import { regionById } from '../data/regions';
 import { invalidateSharedHistory } from '../lib/share';
 import { AddPhotos, PhotoGrid } from './Photos';
-import { Empty, Progress, Stat, Swatch } from './ui';
+import { Empty, Progress, Stat, Swatch , IC, Icon } from './ui';
 
 const fmtDate = (t: number) => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -31,32 +31,35 @@ export default function HistoryPanel() {
 
   return (
     <div className="panel-inner">
+      <div className="p-head">
+        <h2>Historia</h2>
+      </div>
       <div className="stats">
         <Stat label="przebyte szlaki" value={trails.filter((v) => v.completed).length} />
         <Stat label="kilometrów" value={(km / 1000).toFixed(1).replace('.', ',')} />
         <Stat label="odwiedzone miejsca" value={visits.filter((v) => v.type === 'place').length} />
         <Stat label="zdjęć" value={Object.values(counts).reduce((s, a) => s + a.length, 0)} />
       </div>
-      <div className="seg">
-        <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
+      <div className="chips">
+        <button className={'chip-btn' + (filter === 'all' ? ' on' : '')} onClick={() => setFilter('all')}>
           Wszystko
         </button>
-        <button className={filter === 'trail' ? 'on' : ''} onClick={() => setFilter('trail')}>
+        <button className={'chip-btn' + (filter === 'trail' ? ' on' : '')} onClick={() => setFilter('trail')}>
           Szlaki
         </button>
-        <button className={filter === 'place' ? 'on' : ''} onClick={() => setFilter('place')}>
+        <button className={'chip-btn' + (filter === 'place' ? ' on' : '')} onClick={() => setFilter('place')}>
           Miejsca
         </button>
       </div>
       {!list.length && <Empty>Tu pojawią się przebyte szlaki i odwiedzone miejsca. Rozpocznij przejście albo oznacz szlak lub miejsce jako odwiedzone.</Empty>}
-      <ul className="list">
+      <ul className="cards">
         {list.map((v) => (
           <li key={v.id}>
-            <button className="item" onClick={() => setOpenId(v.id)}>
+            <button className="pcard" onClick={() => setOpenId(v.id)}>
               {v.type === 'trail' ? <Swatch color={v.color ?? '#777'} /> : <span className="dot g-sight" />}
-              <div className="item-main">
-                <strong>{v.name}</strong>
-                <small>
+              <div className="tmain">
+                <b className="tname">{v.name}</b>
+                <small className="muted">
                   {fmtDate(v.startedAt)}
                   {v.type === 'trail' && v.walkedM ? ` · ${fmtKm(v.walkedM)}` : ''}
                   {v.type === 'trail' && v.progress != null ? ` · ${Math.round(v.progress * 100)}%` : ''}
@@ -102,9 +105,12 @@ function VisitDetail({ v, onBack }: { v: Visit; onBack: () => void }) {
   };
   return (
     <div className="panel-inner detail">
-      <button className="back" onClick={() => { s.setOverlay(null); onBack(); }}>
-        ← Historia
-      </button>
+      <div className="d-top">
+        <button className="round" onClick={() => { s.setOverlay(null); onBack(); }} aria-label="Wróć">
+          <Icon d={IC.back} size={20} />
+        </button>
+        <span className="muted">Historia</span>
+      </div>
       <div className="title-row">
         {v.color && <Swatch color={v.color} />}
         <h2>{v.name}</h2>

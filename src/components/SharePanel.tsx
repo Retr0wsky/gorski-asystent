@@ -46,7 +46,7 @@ export default function SharePanel() {
   };
 
   return (
-    <div className="panel-inner">
+    <div className="share">
       <section className="box">
         <h3>Udostępnij podgląd na żywo</h3>
         <p className="muted">
@@ -110,8 +110,10 @@ export default function SharePanel() {
         </section>
       )}
 
-      <section className="box">
-        <h3>Podgląd przez chmurę (Firebase)</h3>
+      <details className="box">
+        <summary>
+          <b>Podgląd przez chmurę (Firebase)</b> <span className={cloud ? 'chip ok' : 'chip'}>{cloud ? 'włączony' : 'wyłączony'}</span>
+        </summary>
         <p className="muted">
           {cloud
             ? 'Włączone: podgląd pokazuje ostatnią pozycję, historię i zdjęcia nawet wtedy, gdy ten telefon jest bez zasięgu albo wyłączony.'
@@ -144,7 +146,7 @@ export default function SharePanel() {
           </button>
           {dbMsg && <span className="small">{dbMsg}</span>}
         </div>
-      </section>
+      </details>
 
       <section className="box">
         <h3>Chcesz podejrzeć czyjąś sesję?</h3>

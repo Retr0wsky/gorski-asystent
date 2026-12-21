@@ -8,7 +8,18 @@ import { walkRoute, type Approach } from '../lib/route';
 import { OutsideMountains, setOverpassStatus, estimateMinutes, areaKey, loadAreaData, loadPois, loadProfile, loadProfiles, type Area, type ParkArea, type Poi, type Profile, type Trail } from '../lib/osm';
 
 export type Mode = 'live' | 'plan' | 'viewer';
-export type Tab = 'trails' | 'food' | 'sights' | 'start' | 'history' | 'share';
+export type Tab = 'trails' | 'near' | 'history' | 'more';
+export type NearGroup = 'food' | 'sight' | 'parking' | 'stay';
+export type Snap = 'peek' | 'half' | 'full';
+export interface MapHits {
+  lat: number;
+  lon: number;
+  trails: string[];
+  pois: string[];
+  /** w tym miejscu nie ma wczytanych danych – zaproponuj szukanie stąd */
+  offer: boolean;
+  t: number;
+}
 
 export interface StartPoint {
   lat: number;
@@ -63,7 +74,13 @@ interface State {
   selectedTrailId: string | null;
   selectedPoiId: string | null;
   tab: Tab;
-  mapBig: boolean;
+  nearGroup: NearGroup;
+  /** wysokość wysuwanego panelu (telefon) */
+  sheet: Snap;
+  /** okno „Skąd startujesz?” */
+  startOpen: boolean;
+  /** to, co jest pod palcem po dotknięciu mapy */
+  mapHits: MapHits | null;
   filters: Filters;
   hike: Hike | null;
   /** pozycja na mapie do której przewinąć */
@@ -95,7 +112,10 @@ interface State {
   selectTrail: (id: string | null, focus?: boolean) => void;
   selectPoi: (id: string | null, focus?: boolean) => void;
   setTab: (t: Tab) => void;
-  setMapBig: (b: boolean) => void;
+  setNearGroup: (g: NearGroup) => void;
+  setSheet: (s: Snap) => void;
+  setStartOpen: (b: boolean) => void;
+  setMapHits: (h: MapHits | null) => void;
   setFilters: (f: Partial<Filters>) => void;
   setFocus: (lat: number, lon: number, zoom?: number) => void;
   startHike: (trail: Trail, reverse?: boolean) => Promise<void>;
@@ -109,6 +129,9 @@ export function originOf(s: Pick<State, 'mode' | 'start' | 'gps'>): LatLon | nul
   // całe pasmo bez konkretnego punktu – brak punktu odniesienia dla odległości
   return null;
 }
+
+const needsStartPois = (s: Pick<State, 'tab' | 'nearGroup' | 'selectedTrailId' | 'startOpen'>) =>
+  !!s.selectedTrailId || s.startOpen || (s.tab === 'near' && (s.nearGroup === 'parking' || s.nearGroup === 'stay'));
 
 let loadSeq = 0;
 let lastSave = 0;
@@ -133,7 +156,10 @@ export const useStore = create<State>()(
       selectedTrailId: null,
       selectedPoiId: null,
       tab: 'trails',
-      mapBig: false,
+      nearGroup: 'food',
+      sheet: 'half',
+      startOpen: false,
+      mapHits: null,
       filters: { maxKm: 0, diff: [1, 2, 3, 4], freeOnly: false },
       hike: null,
       focus: null,
@@ -246,7 +272,7 @@ export const useStore = create<State>()(
             });
             if (seq !== loadSeq) return;
             set({ pois, loading: null });
-            if (get().tab === 'start' || get().selectedTrailId) get().ensureStartPois();
+            if (needsStartPois(get())) get().ensureStartPois();
           }
           // profile wysokości 10 najbliższych szlaków – zbiorczo, w tle
           const o = originOf(get()) ?? area.center;
@@ -280,7 +306,11 @@ export const useStore = create<State>()(
         set({ startPoisFor: key });
         try {
           const extra = await loadPois(a, 'start');
-          if (get().area && areaKey(get().area!) === key) set({ pois: [...get().pois.filter((p) => p.group !== 'parking' && p.group !== 'stay'), ...extra] });
+          if (get().area && areaKey(get().area!) === key) {
+            const keep = get().pois.filter((p) => p.group !== 'parking' && p.group !== 'stay');
+            const ids = new Set(keep.map((p) => p.id));
+            set({ pois: [...keep, ...extra.filter((p) => !ids.has(p.id))] });
+          }
         } catch {
           if (get().startPoisFor === key) set({ startPoisFor: null });
         }
@@ -318,10 +348,19 @@ export const useStore = create<State>()(
         if (p && focus) get().setFocus(p.lat, p.lon, 16);
       },
       setTab: (tab) => {
-        set({ tab });
-        if (tab === 'start') get().ensureStartPois();
+        set({ tab, mapHits: null });
+        if (needsStartPois(get())) get().ensureStartPois();
       },
-      setMapBig: (mapBig) => set({ mapBig }),
+      setNearGroup: (nearGroup) => {
+        set({ nearGroup, selectedPoiId: null });
+        if (needsStartPois(get())) get().ensureStartPois();
+      },
+      setSheet: (sheet) => set({ sheet }),
+      setStartOpen: (startOpen) => {
+        set({ startOpen });
+        if (startOpen) get().ensureStartPois();
+      },
+      setMapHits: (mapHits) => set({ mapHits }),
       setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
       setFocus: (lat, lon, zoom) => set({ focus: { lat, lon, zoom, t: Date.now() } }),
 

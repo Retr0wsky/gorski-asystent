@@ -1,7 +1,7 @@
 import { useCalmStore } from '../store/calm';
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { originOf, useStore } from '../store/store';
+import { originOf, type NearGroup } from '../store/store';
 import { haversine, fmtKm } from '../lib/geo';
 import { loadPlaceInfo, poiFee, poiSubtitle, type Poi, type PlaceInfo } from '../lib/osm';
 import { feeLabel } from '../data/parks';
@@ -9,14 +9,25 @@ import { pointInRings } from '../lib/geo';
 import { mapsLink } from '../lib/stats';
 import { db, uid } from '../lib/db';
 import { invalidateSharedHistory } from '../lib/share';
-import { Empty } from './ui';
+import { Empty, IC, Icon } from './ui';
+import { StartChoices } from './TrailsPanel';
 import { OutsideBox, RadiusSlider } from './AreaControls';
 
-export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
+const GROUPS: { id: NearGroup; label: string; icon: string; empty: string; ph: string }[] = [
+  { id: 'food', label: 'Jedzenie', icon: IC.food, empty: 'Brak lokali w tym obszarze.', ph: 'Szukaj knajpy, schroniska…' },
+  { id: 'sight', label: 'Atrakcje', icon: IC.star, empty: 'Brak ciekawych miejsc w tym obszarze.', ph: 'Szukaj szczytu, zamku, wodospadu…' },
+  { id: 'parking', label: 'Parkingi', icon: IC.car, empty: 'Brak parkingów w tym obszarze.', ph: 'Szukaj parkingu…' },
+  { id: 'stay', label: 'Noclegi', icon: IC.bed, empty: 'Brak noclegów w tym obszarze.', ph: 'Szukaj hotelu, pensjonatu…' },
+];
+
+export default function PoisPanel() {
   const s = useCalmStore();
+  const group = s.nearGroup;
+  const g = GROUPS.find((x) => x.id === group)!;
   const origin = originOf(s);
   const [kind, setKind] = useState<string>('');
   const [q, setQ] = useState('');
+  useEffect(() => setKind(''), [group]);
   const visited = useLiveQuery(() => db.visits.where('type').equals('place').toArray(), []) ?? [];
   const visitedIds = new Set(visited.map((v) => v.refId));
 
@@ -29,46 +40,72 @@ export default function PoisPanel({ group }: { group: 'food' | 'sight' }) {
       const n = q.toLowerCase();
       l = l.filter((x) => x.p.name.toLowerCase().includes(n));
     }
-    // przy szczytach – ważniejsze te z Wikipedii / wyższe
     return l.sort((a, b) => a.d - b.d).slice(0, 250);
   }, [all, kind, q, origin?.[0], origin?.[1]]);
 
   const sel = s.pois.find((p) => p.id === s.selectedPoiId && p.group === group);
   if (sel) return <PoiDetail p={sel} visited={visitedIds.has(sel.id)} />;
+  const noStart = s.mode === 'plan' && !s.start;
 
   return (
     <div className="panel-inner">
-      <OutsideBox />
-      <div className="filters">
-        <RadiusSlider />
-        <input className="search" placeholder={group === 'food' ? 'Szukaj knajpy, schroniska…' : 'Szukaj szczytu, zamku, wodospadu…'} value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="row wrap">
-          <button className={'toggle' + (!kind ? ' on' : '')} onClick={() => setKind('')}>
-            Wszystko ({all.length})
-          </button>
-          {kinds.map((k) => (
-            <button key={k} className={'toggle' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>
-              {k}
-            </button>
-          ))}
-        </div>
+      <div className="p-head">
+        <h2>W okolicy</h2>
+        {all.length > 0 && <span className="count">{list.length}</span>}
       </div>
-      {!s.loading && !list.length && !s.outside && <Empty>{group === 'food' ? 'Brak lokali w tym obszarze.' : 'Brak ciekawych miejsc w tym obszarze.'}</Empty>}
-      <ul className="list">
+      <div className="seg-tabs">
+        {GROUPS.map((x) => (
+          <button key={x.id} className={group === x.id ? 'on' : ''} onClick={() => s.setNearGroup(x.id)}>
+            <Icon d={x.icon} size={18} />
+            <span>{x.label}</span>
+          </button>
+        ))}
+      </div>
+      <OutsideBox />
+      {noStart ? (
+        <StartChoices />
+      ) : (
+        !s.outside && (
+          <>
+            <RadiusSlider />
+            <div className="searchbox">
+              <Icon d={IC.search} size={20} />
+              <input placeholder={g.ph} value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            {kinds.length > 1 && (
+              <div className="chips scroll">
+                <button className={'chip-btn' + (!kind ? ' on' : '')} onClick={() => setKind('')}>
+                  Wszystko
+                </button>
+                {kinds.map((k) => (
+                  <button key={k} className={'chip-btn' + (kind === k ? ' on' : '')} onClick={() => setKind(kind === k ? '' : k)}>
+                    {k}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      )}
+      {!s.loading && !list.length && !s.outside && !noStart && <Empty>{g.empty}</Empty>}
+      <ul className="cards">
         {list.map(({ p, d }) => (
           <li key={p.id}>
-            <button className="item" onClick={() => s.selectPoi(p.id)}>
-              <span className={'dot g-' + p.group} />
-              <div className="item-main">
-                <strong>
+            <button className="pcard" onClick={() => s.selectPoi(p.id)}>
+              <span className={'pic g-' + p.group}>
+                <Icon d={g.icon} size={18} />
+              </span>
+              <span className="tmain">
+                <b className="tname">
                   {p.name} {visitedIds.has(p.id) && <span className="chip ok">odwiedzone</span>}
-                </strong>
-                <small>
+                </b>
+                <small className="muted">
                   {poiSubtitle(p)}
                   {origin ? ` · ${fmtKm(d)}` : ''}
                 </small>
                 {poiFee(p) && <small className="fee-t">{poiFee(p)}</small>}
-              </div>
+              </span>
+              <Icon d={IC.chev} size={20} />
             </button>
           </li>
         ))}
@@ -103,16 +140,39 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
 
   return (
     <div className="panel-inner detail">
-      <button className="back" onClick={() => s.selectPoi(null)}>
-        ← Lista
-      </button>
+      <div className="d-top">
+        <button className="round" onClick={() => s.selectPoi(null)} aria-label="Wróć do listy">
+          <Icon d={IC.back} size={20} />
+        </button>
+        <span className="muted">W okolicy</span>
+      </div>
       {info?.image && <img className="hero" src={info.image} alt="" loading="lazy" />}
       <h2>{p.name}</h2>
-      <p className="muted">
+      <p className="muted small">
         {poiSubtitle(p)}
         {origin ? ` · ${fmtKm(haversine(origin, [p.lat, p.lon]))} od startu` : ''}
       </p>
-      <section className="box">
+      <div className="act-row">
+        <button className={'act' + (visited ? ' done' : '')} onClick={toggleVisited}>
+          <Icon d={IC.check} size={20} />
+          <span>{visited ? 'Byłem tu ✓' : 'Byłem tu'}</span>
+        </button>
+        <a className="act" href={mapsLink(p.lat, p.lon)} target="_blank" rel="noreferrer">
+          <Icon d={IC.ext} size={20} />
+          <span>Prowadź</span>
+        </a>
+        <button className="act" onClick={() => { s.setFocus(p.lat, p.lon, 16); s.setSheet('peek'); }}>
+          <Icon d={IC.map} size={20} />
+          <span>Na mapie</span>
+        </button>
+        {(p.group === 'sight' || p.group === 'stay' || p.group === 'parking') && (
+          <button className="act" onClick={() => { s.setMode('plan'); s.setStart({ lat: p.lat, lon: p.lon, label: p.name, kind: p.group === 'parking' ? 'parking' : p.group === 'stay' ? 'stay' : 'place' }); s.setTab('trails'); }}>
+            <Icon d={IC.mountain} size={20} />
+            <span>Szlaki stąd</span>
+          </button>
+        )}
+      </div>
+      <section className="card">
         {info === undefined ? (
           <p className="muted">Wczytuję opis…</p>
         ) : info ? (
@@ -130,7 +190,7 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
           <p className="muted">Brak opisu w otwartych źródłach.</p>
         )}
       </section>
-      <section className="box">
+      <section className="card">
         <h3>Koszty i informacje</h3>
         <ul className="facts">
           <li>
@@ -184,20 +244,6 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
         </ul>
         <small className="muted">Ceny z OpenStreetMap i tabeli parków – mogą być nieaktualne.</small>
       </section>
-      <div className="actions">
-        <button className={visited ? 'ok-btn' : 'primary'} onClick={toggleVisited}>
-          {visited ? '✓ Odwiedzone (cofnij)' : 'Oznacz jako odwiedzone'}
-        </button>
-        <a className="btn" href={mapsLink(p.lat, p.lon)} target="_blank" rel="noreferrer">
-          Prowadź ↗
-        </a>
-        {p.group === 'food' && (
-          <button onClick={() => s.setFocus(p.lat, p.lon, 16)}>Pokaż na mapie</button>
-        )}
-        {p.group === 'sight' && (
-          <button onClick={() => s.setStart({ lat: p.lat, lon: p.lon, label: p.name, kind: 'place' })}>Szukaj szlaków stąd</button>
-        )}
-      </div>
     </div>
   );
 }
