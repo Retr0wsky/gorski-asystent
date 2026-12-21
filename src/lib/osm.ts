@@ -41,14 +41,25 @@ let queue: Promise<unknown> = Promise.resolve();
 export let overpassStatus: ((msg: string) => void) | null = null;
 export const setOverpassStatus = (fn: ((msg: string) => void) | null) => (overpassStatus = fn);
 
+let lastQueryAt = 0;
 function overpass(query: string): Promise<any> {
-  const run = queue.then(() => overpassNow(query));
+  const run = queue.then(async () => {
+    // krótka przerwa między zapytaniami – publiczne serwery limitują częstotliwość
+    const wait = 1500 - (Date.now() - lastQueryAt);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    try {
+      return await overpassNow(query);
+    } finally {
+      lastQueryAt = Date.now();
+    }
+  });
   queue = run.catch(() => {});
   return run;
 }
 
 async function overpassNow(query: string): Promise<any> {
   let lastErr: unknown;
+  let tries429 = 0;
   for (let round = 0; round < 2; round++) {
     for (let k = 0; k < OVERPASS.length; k++) {
       const i = (preferred + k) % OVERPASS.length;
@@ -61,6 +72,14 @@ async function overpassNow(query: string): Promise<any> {
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           signal: ctrl.signal,
         });
+        if (r.status === 429 && tries429 < 2) {
+          // serwer prosi o chwilę przerwy – odczekaj i spróbuj tego samego serwera
+          tries429++;
+          overpassStatus?.('Serwer map prosi o chwilę przerwy – ponawiam…');
+          await new Promise((res) => setTimeout(res, 5000 * tries429));
+          k--;
+          continue;
+        }
         if (!r.ok) throw new Error(`Overpass ${r.status}`);
         const j = await r.json();
         if (j.remark && /runtime error|timed out|out of memory/i.test(j.remark) && !j.elements?.length) throw new Error(j.remark);
