@@ -212,7 +212,7 @@ details summary { cursor: pointer; padding: 6px 0; }
 .outside { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; margin: 0 0 10px; }
 
 /* ═══════════ nowy układ: mapa na cały ekran + wysuwany panel ═══════════ */
-:root { --nav-h: 64px; --top-h: 74px; --sheet-vis: 0px; --shadow: 0 6px 24px #0b14102e, 0 1px 3px #0b141022; }
+:root { --nav-h: 64px; --top-h: 74px; --top-real: calc(66px + var(--safe-t)); --sheet-vis: 0px; --shadow: 0 6px 24px #0b14102e, 0 1px 3px #0b141022; }
 .app { position: fixed; inset: 0; overflow: hidden; }
 .map-wrap { position: absolute; inset: 0; }
 .map { position: absolute; inset: 0; background: #dfe3dc; }
@@ -243,7 +243,7 @@ details summary { cursor: pointer; padding: 6px 0; }
 .nav button.on .ic { background: light-dark(#fbe0de, #4a1f1c); color: var(--red); }
 
 .sheet-panel {
-  position: absolute; z-index: 1100; left: 0; right: 0; top: calc(var(--top-h) + var(--safe-t) + 8px); bottom: calc(var(--nav-h) + var(--safe-b));
+  position: absolute; z-index: 1100; left: 0; right: 0; top: calc(var(--top-real) + 14px); bottom: calc(var(--nav-h) + var(--safe-b));
   background: var(--panel); border-radius: 22px 22px 0 0; box-shadow: 0 -4px 24px #0b141030; display: flex; flex-direction: column;
   transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); will-change: transform;
 }
@@ -253,11 +253,11 @@ details summary { cursor: pointer; padding: 6px 0; }
 .sheet-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .panel-inner { padding: 0 16px 28px; }
 
-.leaflet-top { top: calc(var(--top-h) + var(--safe-t) + 6px); }
+.leaflet-top { top: calc(var(--top-real) + 12px); }
 .leaflet-bottom { bottom: calc(var(--sheet-vis) + var(--nav-h) + var(--safe-b)); transition: bottom 0.3s; }
 .leaflet-control-layers { border: 0 !important; border-radius: 12px !important; box-shadow: var(--shadow) !important; }
 .leaflet-control-layers-toggle { width: 44px !important; height: 44px !important; }
-.fabs { position: absolute; z-index: 800; right: 10px; top: calc(var(--top-h) + var(--safe-t) + 62px); display: grid; gap: 8px; }
+.fabs { position: absolute; z-index: 800; right: 10px; top: calc(var(--top-real) + 68px); display: grid; gap: 8px; }
 .fab { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: var(--panel); color: #1d5fc4; box-shadow: var(--shadow); }
 .banner { position: absolute; z-index: 1300; left: 10px; right: 10px; top: calc(var(--safe-t) + 10px); background: var(--deep); color: #fff; padding: 10px 10px 10px 16px; border-radius: 16px; display: flex; gap: 10px; align-items: center; justify-content: space-between; box-shadow: var(--shadow); font-weight: 600; }
 .banner button { min-height: 36px; padding: 4px 14px; background: #fff; color: var(--deep); border: 0; }
@@ -452,3 +452,42 @@ a.act { display: flex; align-items: center; justify-content: center; }
 .chip-btn.on { background: light-dark(var(--deep), #e7ece9); border-color: light-dark(var(--deep), #e7ece9); color: light-dark(#fff, #111); }
 button.primary:hover:not(:disabled) { border-color: var(--red); filter: brightness(1.06); }
 .tiles-osm { filter: saturate(0.55) brightness(1.03) contrast(0.96); }
+
+/* ——— podgląd sesji (iPhone) ——— */
+.vbar { background: var(--deep); color: #fff; border-radius: 16px; padding: 10px 10px 10px 12px; box-shadow: var(--shadow); display: grid; gap: 8px; }
+.vbar-top { display: flex; align-items: center; gap: 10px; }
+.vbar-txt { display: grid; line-height: 1.2; min-width: 0; }
+.vbar-txt b { font-size: 15px; }
+.vbar-txt small { font-size: 12px; color: #b6c4bd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #e0a43a; }
+.live-dot.on { background: #3ccf6e; box-shadow: 0 0 0 0 #3ccf6e88; animation: pulse 1.8s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px #3ccf6e00; } 100% { box-shadow: 0 0 0 0 #3ccf6e00; } }
+.vseg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; background: #ffffff1a; padding: 3px; border-radius: 12px; }
+.vseg button { min-height: 36px; padding: 4px 6px; border: 0; border-radius: 9px; background: transparent; color: #d7e0db; font-size: 13px; font-weight: 700; }
+.vseg button.on { background: #fff; color: var(--deep); }
+.vhike { display: grid; gap: 4px; }
+.vhike-row { display: flex; align-items: center; gap: 8px; }
+.vhike-row b:not(.pct) { flex: 1; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vhike small { font-size: 12px; color: #b6c4bd; }
+.vhike .pct { font-size: 20px; }
+.vnote { margin: 0 0 10px; padding: 8px 12px; border-radius: 12px; background: light-dark(#e8f0fb, #172434); font-size: 14px; }
+.vnote.browse { background: light-dark(#fdf4e4, #2a2116); }
+.vnote .linkish { padding: 0; min-height: 0; font-weight: 700; color: var(--red); }
+@media (min-width: 900px) { .vbar { box-shadow: none; background: #ffffff10; } }
+
+/* pogoda – układ na wąskim ekranie */
+.weather > .row.spread { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.weather > .row.spread h3 { margin: 0; }
+.weather .seg { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+.weather .seg button { width: 100%; }
+.weather .wx-head small { display: inline; }
+.weather .wx-head .block { display: block; }
+.hours { overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 0 14px 4px; scroll-snap-type: x proximity; }
+.hours::-webkit-scrollbar { display: none; }
+.hr { scroll-snap-align: start; }
+.weather label.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
+.weather label.row > span { font-weight: 600; }
+.weather input[type='time'] { width: 120px !important; min-width: 120px; flex: none; text-align: center; font-variant-numeric: tabular-nums; }
+.weather label.row small { flex-basis: 100%; }
+.warns li { border-left-width: 4px; }
+.app { overflow: clip; } html, body { overflow: hidden; overscroll-behavior: none; }

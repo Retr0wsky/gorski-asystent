@@ -52,6 +52,15 @@ export interface Snapshot {
     track: [number, number][];
   } | null;
   history: { id: string; name: string; type: string; color?: string; startedAt: number; walkedM?: number; progress?: number; completed?: boolean; photos: number }[];
+  /** co gospodarz ma teraz otwarte – podgląd przechodzi tam sam */
+  view?: {
+    regionId: string | null;
+    radiusKm: number;
+    tab: string;
+    nearGroup: string;
+    trailId: string | null;
+    poi: { id: string; name: string; lat: number; lon: number; group: string; kind: string } | null;
+  };
 }
 
 export interface SharedPhoto {
@@ -142,20 +151,41 @@ async function snapshot(): Promise<Snapshot> {
         }
       : null,
     history: await buildHistory(),
+    view: (() => {
+      const p = s.pois.find((x) => x.id === s.selectedPoiId);
+      return {
+        regionId: s.regionId,
+        radiusKm: s.radiusKm,
+        tab: s.tab,
+        nearGroup: s.nearGroup,
+        trailId: s.selectedTrailId,
+        poi: p ? { id: p.id, name: p.name, lat: p.lat, lon: p.lon, group: p.group, kind: p.kind } : null,
+      };
+    })(),
   };
 }
+
+/** zmiana tego, co gospodarz ogląda – wysyłamy od razu, a nie co kilka sekund */
+type St = ReturnType<typeof useStore.getState>;
+const viewChanged = (a: St, b: St) =>
+  a.selectedTrailId !== b.selectedTrailId || a.selectedPoiId !== b.selectedPoiId || a.tab !== b.tab || a.nearGroup !== b.nearGroup || a.start !== b.start || a.radiusKm !== b.radiusKm || a.regionId !== b.regionId || a.mode !== b.mode || !!a.hike !== !!b.hike;
 
 let cloudHost: CloudHost | null = null;
 let cloudTimer: number | null = null;
 
-function schedulePush() {
+function schedulePush(urgent = false) {
+  if (urgent) {
+    if (cloudTimer) clearTimeout(cloudTimer);
+    if (pushTimer) clearTimeout(pushTimer);
+    cloudTimer = pushTimer = null;
+  }
   if (cloudHost) {
     // zbieramy zmiany przez 4 s i dopiero wtedy budujemy stan (nie przy każdym odczycie GPS)
     if (cloudTimer) return;
     cloudTimer = window.setTimeout(() => {
       cloudTimer = null;
       snapshot().then((snap) => cloudHost?.push(snap));
-    }, 4000);
+    }, urgent ? 250 : 4000);
     return;
   }
   if (!authed.size || pushTimer) return;
@@ -163,7 +193,7 @@ function schedulePush() {
     pushTimer = null;
     const snap = await snapshot();
     for (const c of authed) if (c.open) c.send({ t: 'snap', snap });
-  }, 1500);
+  }, urgent ? 150 : 1500);
 }
 
 function handleConn(conn: DataConnection) {
@@ -233,7 +263,7 @@ export function startHosting(code: string, password: string) {
     schedulePush();
     // „bicie serca” co minutę – podgląd wie, że telefon jest online, nawet gdy stoisz w miejscu
     const hb = window.setInterval(() => schedulePush(), 60000);
-    const unsubStore = useStore.subscribe(() => schedulePush());
+    const unsubStore = useStore.subscribe((a, b) => schedulePush(viewChanged(a, b)));
     unsub = () => {
       clearInterval(hb);
       unsubStore();
@@ -267,7 +297,7 @@ export function startHosting(code: string, password: string) {
     });
   };
   open();
-  unsub = useStore.subscribe(() => schedulePush());
+  unsub = useStore.subscribe((a, b) => schedulePush(viewChanged(a, b)));
 }
 
 export function stopHosting(forget = true, deleteCloud = false) {

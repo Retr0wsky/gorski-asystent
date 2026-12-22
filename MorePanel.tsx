@@ -18,7 +18,7 @@ export default function MorePanel() {
         <h3>Mapy offline</h3>
         <OfflinePacks />
         {storage && <small className="muted">Pamięć aplikacji: {storage}</small>}
-        <p className="hint">Szlaki, schroniska i atrakcje z ostatnio przeglądanych obszarów też są zapisane w telefonie i działają bez zasięgu.</p>
+        <p className="hint">Paczki offline zapisują mapę turystyczną – bez zasięgu aplikacja otwiera się od razu na niej. Szlaki, schroniska i atrakcje z ostatnio przeglądanych obszarów też są zapisane w telefonie i działają bez zasięgu.</p>
       </section>
       <section className="box">
         <h3>O danych</h3>

@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { useStore, type Tab } from './store/store';
 import { keepAwake, isNative, watchGps } from './lib/gps';
-import { joinSession, resumeHostingIfNeeded, useHost } from './lib/share';
+import { joinSession, resumeHostingIfNeeded, useHost, useViewer } from './lib/share';
+import { JoinForm, ViewerBar, ViewerHistory, ViewerMore, ViewerNote, ViewerSync } from './components/Viewer';
 import MapView from './components/MapView';
 import TrailsPanel from './components/TrailsPanel';
 import PoisPanel from './components/PoisPanel';
@@ -11,7 +12,6 @@ import HikeBar from './components/HikeBar';
 import { Icon, Spinner } from './components/ui';
 const HistoryPanel = lazy(() => import('./components/HistoryPanel'));
 const MorePanel = lazy(() => import('./components/MorePanel'));
-const Viewer = lazy(() => import('./components/Viewer'));
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'trails', label: 'Szlaki', icon: <Icon d="M3 20l6-14 4 8 3-5 5 11z" /> },
@@ -33,6 +33,19 @@ export default function App() {
   const setPicking = useStore((s) => s.setPicking);
   const startOpen = useStore((s) => s.startOpen);
   const hostOn = useHost((h) => h.status === 'on');
+  const hasSnap = useViewer((v) => !!v.snap);
+  const viewer = mode === 'viewer';
+  // wysokość górnego paska (zmienia się: przejście, podgląd) – panel i przyciski mapy układają się pod nim
+  const topRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = topRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (innerWidth < 900) document.documentElement.style.setProperty('--top-real', el.offsetHeight + 'px');
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // link do podglądu (?sesja=KOD) otwiera tryb podglądu; wznowienie udostępniania
   useEffect(() => {
@@ -74,16 +87,12 @@ export default function App() {
     keepAwake(!!hike);
   }, [!!hike]);
 
-  if (mode === 'viewer')
-    return (
-      <Suspense fallback={<div className="viewer-join"><Spinner label="Wczytuję podgląd…" /></div>}>
-        <Viewer />
-      </Suspense>
-    );
+  if (viewer && !hasSnap) return <JoinForm />;
+  const tabs = viewer ? TABS.map((t) => (t.id === 'more' ? { ...t, label: 'Sesja' } : t)) : TABS;
 
   return (
-    <div className={'app snap-' + sheet + (picking ? ' is-picking' : '')}>
-      <header className="topbar">
+    <div className={'app snap-' + sheet + (picking ? ' is-picking' : '') + (viewer ? ' is-viewer' : '')}>
+      <header className="topbar" ref={topRef}>
         <div className="brand-row">
           <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden>
             <rect width="32" height="32" rx="8" fill="#d7261e" />
@@ -92,7 +101,7 @@ export default function App() {
           </svg>
           <span>Górski Asystent</span>
         </div>
-        {hike ? <HikeBar /> : <LocationChip />}
+        {viewer ? <ViewerBar /> : hike ? <HikeBar /> : <LocationChip />}
       </header>
 
       <div className="map-wrap">
@@ -111,7 +120,7 @@ export default function App() {
       </div>
 
       <nav className="nav" role="tablist" aria-label="Sekcje">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.id}
             role="tab"
@@ -138,10 +147,12 @@ export default function App() {
           </div>
         )}
         <Suspense fallback={<div className="panel-inner"><Spinner label="Wczytuję…" /></div>}>
-          {tab === 'trails' ? <TrailsPanel /> : tab === 'near' ? <PoisPanel /> : tab === 'history' ? <HistoryPanel /> : <MorePanel />}
+          {viewer && (tab === 'trails' || tab === 'near') && <ViewerNote />}
+          {tab === 'trails' ? <TrailsPanel /> : tab === 'near' ? <PoisPanel /> : tab === 'history' ? viewer ? <ViewerHistory /> : <HistoryPanel /> : viewer ? <ViewerMore /> : <MorePanel />}
         </Suspense>
       </BottomSheet>
-      {startOpen && <StartSheet />}
+      {startOpen && !viewer && <StartSheet />}
+      {viewer && <ViewerSync />}
     </div>
   );
 }

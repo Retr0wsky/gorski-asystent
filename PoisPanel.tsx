@@ -46,6 +46,7 @@ export default function PoisPanel() {
   const sel = s.pois.find((p) => p.id === s.selectedPoiId && p.group === group);
   if (sel) return <PoiDetail p={sel} visited={visitedIds.has(sel.id)} />;
   const noStart = s.mode === 'plan' && !s.start;
+  const ro = s.mode === 'viewer';
 
   return (
     <div className="panel-inner">
@@ -67,7 +68,7 @@ export default function PoisPanel() {
       ) : (
         !s.outside && (
           <>
-            <RadiusSlider />
+            {!(ro && s.viewerFollow) && <RadiusSlider />}
             <div className="searchbox">
               <Icon d={IC.search} size={20} />
               <input placeholder={g.ph} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -153,10 +154,12 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
         {origin ? ` · ${fmtKm(haversine(origin, [p.lat, p.lon]))} od startu` : ''}
       </p>
       <div className="act-row">
-        <button className={'act' + (visited ? ' done' : '')} onClick={toggleVisited}>
-          <Icon d={IC.check} size={20} />
-          <span>{visited ? 'Byłem tu ✓' : 'Byłem tu'}</span>
-        </button>
+        {s.mode !== 'viewer' && (
+          <button className={'act' + (visited ? ' done' : '')} onClick={toggleVisited}>
+            <Icon d={IC.check} size={20} />
+            <span>{visited ? 'Byłem tu ✓' : 'Byłem tu'}</span>
+          </button>
+        )}
         <a className="act" href={mapsLink(p.lat, p.lon)} target="_blank" rel="noreferrer">
           <Icon d={IC.ext} size={20} />
           <span>Prowadź</span>
@@ -165,7 +168,7 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
           <Icon d={IC.map} size={20} />
           <span>Na mapie</span>
         </button>
-        {(p.group === 'sight' || p.group === 'stay' || p.group === 'parking') && (
+        {s.mode !== 'viewer' && (p.group === 'sight' || p.group === 'stay' || p.group === 'parking') && (
           <button className="act" onClick={() => { s.setMode('plan'); s.setStart({ lat: p.lat, lon: p.lon, label: p.name, kind: p.group === 'parking' ? 'parking' : p.group === 'stay' ? 'stay' : 'place' }); s.setTab('trails'); }}>
             <Icon d={IC.mountain} size={20} />
             <span>Szlaki stąd</span>

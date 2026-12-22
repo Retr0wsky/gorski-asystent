@@ -27,7 +27,7 @@ const gpsIcon = L.divIcon({ className: 'gps-wrap', html: '<div class="gps-dot"><
 /** Część mapy zasłonięta przez panele (górny pasek, panel na dole) */
 function insets(map: L.Map) {
   const mobile = innerWidth < 900;
-  const top = mobile ? 86 : 44;
+  const top = mobile ? (document.querySelector('.topbar') as HTMLElement | null)?.offsetHeight ?? 76 : 44;
   const bottom = mobile ? sheetInset + 20 : 20;
   const h = map.getSize().y;
   return { top, bottom: Math.min(bottom, h - top - 120) };
@@ -117,7 +117,7 @@ function Clicks() {
         .sort((a, c) => a.d - c.d);
       // nic nie wczytano w tym miejscu, a to góry → zaproponuj szukanie szlaków stąd
       const loaded = s.area && (s.area.kind === 'bbox' ? true : haversine(s.area.center, [e.latlng.lat, e.latlng.lng]) < (s.area.radiusM ?? 0));
-      const offer = !trails.length && !pois.length && !loaded && !!regionForPoint(e.latlng.lat, e.latlng.lng) && !s.hike;
+      const offer = !trails.length && !pois.length && !loaded && !!regionForPoint(e.latlng.lat, e.latlng.lng) && !s.hike && s.mode !== 'viewer';
 
       // jedno trafienie – od razu otwórz szczegóły
       if (pois.length === 1 && !trails.length) return openPoi(pois[0].x);
@@ -241,9 +241,11 @@ function useZoomWidth(): number {
   return z <= 10 ? 2.5 : z <= 11 ? 3 : z <= 12 ? 3.5 : z <= 13 ? 4.5 : z <= 14 ? 5 : 6;
 }
 
-const BASE_KEY = 'ga-base';
+const BASE_KEY = 'ga-base-v2';
 const OVER_KEY = 'ga-waymarked';
 const savedBase = () => {
+  // bez internetu – mapa turystyczna, bo to ją zapisują paczki offline
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'topo';
   try {
     return localStorage.getItem(BASE_KEY) || 'ulice';
   } catch {
@@ -258,16 +260,20 @@ const savedOverlay = () => {
   }
 };
 function RememberLayers() {
+  // zapamiętujemy tylko wybór użytkownika, nie dodanie warstwy przy starcie mapy
+  const [since] = useState(() => Date.now());
+  const user = () => Date.now() - since > 1500;
   useMapEvents({
     baselayerchange: (e) => {
+      if (!user()) return;
       try {
         localStorage.setItem(BASE_KEY, e.name === 'Mapa turystyczna' ? 'topo' : 'ulice');
       } catch {
         /* */
       }
     },
-    overlayadd: () => localStorage.setItem(OVER_KEY, '1'),
-    overlayremove: () => localStorage.setItem(OVER_KEY, '0'),
+    overlayadd: () => user() && localStorage.setItem(OVER_KEY, '1'),
+    overlayremove: () => user() && localStorage.setItem(OVER_KEY, '0'),
   });
   return null;
 }

@@ -51,6 +51,7 @@ export default function TrailsPanel() {
   if (sel) return <TrailDetail st={sel} />;
 
   const nFilters = (s.filters.diff.length < 4 ? 1 : 0) + (s.filters.maxKm ? 1 : 0) + (s.filters.freeOnly ? 1 : 0);
+  const ro = s.mode === 'viewer';
   const noStart = s.mode === 'plan' && !s.start;
   const gpsProblem = s.mode === 'live' && !s.gps && s.gpsError && !s.start;
 
@@ -78,7 +79,7 @@ export default function TrailsPanel() {
       )}
       {!noStart && !gpsProblem && !s.outside && (
         <>
-          <RadiusSlider />
+          {!(ro && s.viewerFollow) && <RadiusSlider />}
           <div className="searchbox">
             <Icon d={IC.search} size={20} />
             <input placeholder="Szukaj szlaku, koloru, szczytu…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -231,6 +232,7 @@ function TrailDetail({ st }: { st: TrailStat }) {
   };
 
   const near = st.entryDist != null && st.entryDist < 40;
+  const ro = s.mode === 'viewer';
   return (
     <div className="panel-inner detail">
       <div className="d-top">
@@ -284,7 +286,7 @@ function TrailDetail({ st }: { st: TrailStat }) {
       <div className="cta">
         {hikingThis ? (
           <p className="ok">Jesteś w trakcie przejścia tego szlaku.</p>
-        ) : !s.hike ? (
+        ) : !s.hike && !ro ? (
           <>
             <button className="primary big-btn" onClick={() => s.startHike(t, reverse)}>
               <Icon d={IC.play} size={18} /> Rozpocznij przejście
@@ -312,10 +314,12 @@ function TrailDetail({ st }: { st: TrailStat }) {
             <Icon d={IC.car} size={20} />
             <span>Dojazd</span>
           </a>
-          <button className="act" onClick={markDone} disabled={saved}>
-            <Icon d={IC.check} size={20} />
-            <span>{saved ? 'Zapisano' : 'Przebyty'}</span>
-          </button>
+          {!ro && (
+            <button className="act" onClick={markDone} disabled={saved}>
+              <Icon d={IC.check} size={20} />
+              <span>{saved ? 'Zapisano' : 'Przebyty'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -348,7 +352,7 @@ function TrailDetail({ st }: { st: TrailStat }) {
             <ul className="rows">
               {parkings.map(({ poi, dist }) => (
                 <li key={poi.id}>
-                  <button className={'row-btn' + (s.start?.label === poi.name ? ' on' : '')} onClick={() => s.setStart({ lat: poi.lat, lon: poi.lon, label: poi.name, kind: 'parking' })}>
+                  <button className={'row-btn' + (s.start?.label === poi.name ? ' on' : '')} onClick={() => (ro ? s.selectPoi(poi.id) : s.setStart({ lat: poi.lat, lon: poi.lon, label: poi.name, kind: 'parking' }))}>
                     <span className="dot g-parking" />
                     <span>
                       <b>{poi.name}</b>
@@ -357,7 +361,7 @@ function TrailDetail({ st }: { st: TrailStat }) {
                         {poi.tags.capacity ? ` · ${poi.tags.capacity} miejsc` : ''}
                       </small>
                     </span>
-                    <em>{s.start?.label === poi.name ? '✓ tu parkuję' : 'Tu parkuję'}</em>
+                    {!ro && <em>{s.start?.label === poi.name ? '✓ tu parkuję' : 'Tu parkuję'}</em>}
                   </button>
                 </li>
               ))}
@@ -431,11 +435,11 @@ function TrailDetail({ st }: { st: TrailStat }) {
       )}
       {t.description && <p className="muted">{t.description}</p>}
 
-      <section className="card">
+      {!ro && <section className="card">
         <h3>Mapa bez internetu</h3>
         <p className="muted small">Zapisz mapę wzdłuż szlaku, żeby działała w miejscach bez zasięgu.</p>
         <OfflineButton trail={t} extra={appr && !appr.straight ? appr.line : undefined} />
-      </section>
+      </section>}
       <a className="link" href={osmLink(t.id)} target="_blank" rel="noreferrer">
         Szlak w OpenStreetMap ↗
       </a>

@@ -116,6 +116,9 @@ interface State {
   setSheet: (s: Snap) => void;
   setStartOpen: (b: boolean) => void;
   setMapHits: (h: MapHits | null) => void;
+  /** podgląd sesji: true = pokazuję to, co ogląda gospodarz; false = przeglądam sam */
+  viewerFollow: boolean;
+  setViewerFollow: (b: boolean) => void;
   setFilters: (f: Partial<Filters>) => void;
   setFocus: (lat: number, lon: number, zoom?: number) => void;
   startHike: (trail: Trail, reverse?: boolean) => Promise<void>;
@@ -134,6 +137,16 @@ const needsStartPois = (s: Pick<State, 'tab' | 'nearGroup' | 'selectedTrailId' |
   !!s.selectedTrailId || s.startOpen || (s.tab === 'near' && (s.nearGroup === 'parking' || s.nearGroup === 'stay'));
 
 let loadSeq = 0;
+
+/** zapisane ustawienia tego urządzenia (przywracane po wyjściu z podglądu) */
+let ownSaved: Record<string, unknown> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('gorski-asystent') || '{}').state ?? { mode: 'live' };
+  } catch {
+    return { mode: 'live' };
+  }
+})();
+export const ownSettings = () => ownSaved;
 let lastSave = 0;
 
 export const useStore = create<State>()(
@@ -160,6 +173,8 @@ export const useStore = create<State>()(
       sheet: 'half',
       startOpen: false,
       mapHits: null,
+      viewerFollow: true,
+      setViewerFollow: (viewerFollow) => set({ viewerFollow }),
       filters: { maxKm: 0, diff: [1, 2, 3, 4], freeOnly: false },
       hike: null,
       focus: null,
@@ -435,14 +450,12 @@ export const useStore = create<State>()(
     }),
     {
       name: 'gorski-asystent',
-      partialize: (s) => ({
-        mode: s.mode === 'viewer' ? 'live' : s.mode,
-        regionId: s.regionId,
-        start: s.start,
-        radiusKm: s.radiusKm,
-        filters: s.filters,
-        hike: s.hike,
-      }),
+      // w podglądzie cudzej sesji nie nadpisujemy własnych ustawień tego urządzenia
+      partialize: (s) => {
+        if (s.mode === 'viewer') return ownSaved;
+        ownSaved = { mode: s.mode, regionId: s.regionId, start: s.start, radiusKm: s.radiusKm, filters: s.filters, hike: s.hike };
+        return ownSaved;
+      },
     },
   ),
 );
