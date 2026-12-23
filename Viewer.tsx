@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { forgetViewer, joinSession, requestPhoto, requestPhotos, useViewer, type Snapshot } from '../lib/share';
+import { forgetViewer, joinSession, parseSessionInput, requestPhoto, requestPhotos, useViewer, type Snapshot } from '../lib/share';
 import { ownSettings, useStore, type NearGroup, type StartPoint, type Tab } from '../store/store';
 import { fmtDuration, fmtKm, haversine } from '../lib/geo';
 import { regionForPoint } from '../data/regions';
@@ -46,18 +46,21 @@ export function JoinForm() {
         className="join-card"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dbUrl.trim()) {
-            const n = normalizeDbUrl(dbUrl);
+          const parsed = parseSessionInput(code);
+          const db = dbUrl.trim() || parsed.db;
+          if (db) {
+            const n = normalizeDbUrl(db);
             if (n) setCloudUrl(n);
           }
-          joinSession(code, pwd);
+          if (parsed.code !== code) setCode(parsed.code);
+          joinSession(parsed.code, pwd);
         }}
       >
         <h1>Podgląd wycieczki</h1>
         <p className="muted">Wpisz kod sesji i hasło, które dostałeś od osoby w górach.</p>
         <label className="field">
-          <span>Kod sesji</span>
-          <input className="mono big" id="join-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" />
+          <span>Kod sesji (albo cały link)</span>
+          <input className="mono big" id="join-code" value={code} onChange={(e) => setCode(e.target.value.includes('://') || e.target.value.includes('sesja=') ? e.target.value : e.target.value.toUpperCase())} placeholder="np. 7GCVLB lub wklej link" autoCapitalize="characters" autoComplete="off" />
         </label>
         <label className="field">
           <span>Hasło</span>

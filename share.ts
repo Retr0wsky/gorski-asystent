@@ -186,7 +186,6 @@ function schedulePush(urgent = false) {
       cloudTimer = null;
       snapshot().then((snap) => cloudHost?.push(snap));
     }, urgent ? 250 : 4000);
-    return;
   }
   if (!authed.size || pushTimer) return;
   pushTimer = window.setTimeout(async () => {
@@ -263,13 +262,9 @@ export function startHosting(code: string, password: string) {
     schedulePush();
     // „bicie serca” co minutę – podgląd wie, że telefon jest online, nawet gdy stoisz w miejscu
     const hb = window.setInterval(() => schedulePush(), 60000);
-    const unsubStore = useStore.subscribe((a, b) => schedulePush(viewChanged(a, b)));
-    unsub = () => {
-      clearInterval(hb);
-      unsubStore();
-    };
-    return;
+    cloudHb = hb;
   }
+  // połączenie bezpośrednie działa zawsze (także obok chmury) – dla podglądów bez adresu bazy
   let retry = 0;
   const open = async () => {
     const PeerCls = await loadPeer();
@@ -286,7 +281,7 @@ export function startHosting(code: string, password: string) {
     peer.on('error', (err: any) => {
       if (err?.type === 'unavailable-id') {
         // poprzednia sesja jeszcze wisi na serwerze – ponów za chwilę
-        useHost.setState({ status: 'starting', message: 'Odnawiam sesję…' });
+        if (!cloudHost) useHost.setState({ status: 'starting', message: 'Odnawiam sesję…' });
         peer?.destroy();
         peer = null;
         if (retry++ < 12) setTimeout(open, 5000);
@@ -297,8 +292,14 @@ export function startHosting(code: string, password: string) {
     });
   };
   open();
-  unsub = useStore.subscribe((a, b) => schedulePush(viewChanged(a, b)));
+  const unsubStore = useStore.subscribe((a, b) => schedulePush(viewChanged(a, b)));
+  unsub = () => {
+    if (cloudHb) clearInterval(cloudHb);
+    cloudHb = null;
+    unsubStore();
+  };
 }
+let cloudHb: number | null = null;
 
 export function stopHosting(forget = true, deleteCloud = false) {
   unsub?.();
@@ -344,8 +345,22 @@ let vConn: DataConnection | null = null;
 let vTimer: number | null = null;
 let vCreds: { code: string; password: string } | null = null;
 
+/** W pole kodu można wkleić cały link z aplikacji – wyciągamy z niego kod i adres bazy */
+export function parseSessionInput(raw: string): { code: string; db: string | null } {
+  const t = raw.trim();
+  const m = t.match(/[?&]sesja=([A-Za-z0-9]+)/);
+  if (m) {
+    const db = t.match(/[?&]db=([^&#\s]+)/);
+    return { code: m[1].toUpperCase(), db: db ? decodeURIComponent(db[1]) : null };
+  }
+  return { code: t.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), db: null };
+}
+
+let p2pTries = 0;
+
 export function joinSession(code: string, password: string) {
   leaveSession();
+  p2pTries = 0;
   code = code.trim().toUpperCase();
   vCreds = { code, password };
   useViewer.setState({ status: 'connecting', code, message: 'Łączę z aplikacją…', snap: null });
@@ -377,7 +392,7 @@ export function joinSession(code: string, password: string) {
 function onViewerPeerError(err: any) {
   {
     if (err?.type === 'peer-unavailable') {
-      useViewer.setState({ status: 'offline', message: 'Aplikacja główna jest teraz offline lub kod jest błędny. Ponawiam co 10 s…' });
+      useViewer.setState({ status: 'offline', message: 'Nie widzę telefonu z tym kodem. Sprawdź kod oraz czy w aplikacji jest włączone udostępnianie i czy jest otwarta na ekranie. Ponawiam co 10 s…' });
       scheduleReconnect();
     } else if (err?.type === 'network' || err?.type === 'server-error') {
       useViewer.setState({ status: 'offline', message: 'Brak połączenia z serwerem. Ponawiam…' });
@@ -404,9 +419,16 @@ function connect() {
   vConn = conn;
   // jeśli połączenie nie zestawi się w 12 s – spróbuj ponownie
   window.setTimeout(() => {
-    if (vConn === conn && vCreds && useViewer.getState().status === 'connecting') {
+    if (vConn === conn && vCreds && (useViewer.getState().status === 'connecting' || useViewer.getState().status === 'offline') && !conn.open) {
       conn.close();
       vConn = null;
+      p2pTries++;
+      if (p2pTries >= 2)
+        useViewer.setState({
+          status: 'connecting',
+          message:
+            'Telefon z aplikacją jest online, ale nie da się z nim połączyć bezpośrednio – sieć komórkowa często to blokuje. Sprawdź, czy aplikacja jest otwarta na ekranie. Najpewniej działa „Podgląd przez chmurę” (Firebase) – włącz go w aplikacji i wyślij nowy link. Ponawiam…',
+        });
       connect();
     }
   }, 12000);

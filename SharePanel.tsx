@@ -106,6 +106,11 @@ export default function SharePanel() {
               <p className="warn-t">Brak adresu strony podglądu – ustaw VITE_WEB_URL podczas budowania aplikacji (patrz README).</p>
             )}
             <button onClick={copy}>{copied ? 'Skopiowano' : 'Wyślij link, kod i hasło'}</button>
+            {!cloud && (
+              <p className="warn-t small">
+                Bez chmury podgląd łączy się bezpośrednio z tym telefonem: działa tylko, gdy aplikacja jest otwarta na ekranie, a w sieci komórkowej często się nie udaje. Najpewniejszy jest „Podgląd przez chmurę” poniżej.
+              </p>
+            )}
           </div>
         </section>
       )}
