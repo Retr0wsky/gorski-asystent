@@ -11,6 +11,7 @@ import { db, type Visit } from './db';
 import { simplify, type Line } from './geo';
 import { sha256 } from './sha256';
 import { useStore } from '../store/store';
+import type { Poi } from './osm';
 import { regionById } from '../data/regions';
 import { CloudHost, CloudViewer, cloudKey, cloudUrl, mediumDataUrl } from './cloud';
 
@@ -61,6 +62,8 @@ export interface Snapshot {
     trailId: string | null;
     poi: { id: string; name: string; lat: number; lon: number; group: string; kind: string } | null;
   };
+  /** miejsca przypięte przez gospodarza */
+  pins?: Poi[];
 }
 
 export interface SharedPhoto {
@@ -151,8 +154,9 @@ async function snapshot(): Promise<Snapshot> {
         }
       : null,
     history: await buildHistory(),
+    pins: s.pins,
     view: (() => {
-      const p = s.pois.find((x) => x.id === s.selectedPoiId);
+      const p = s.pois.find((x) => x.id === s.selectedPoiId) ?? s.pins.find((x) => x.id === s.selectedPoiId);
       return {
         regionId: s.regionId,
         radiusKm: s.radiusKm,
@@ -168,7 +172,7 @@ async function snapshot(): Promise<Snapshot> {
 /** zmiana tego, co gospodarz ogląda – wysyłamy od razu, a nie co kilka sekund */
 type St = ReturnType<typeof useStore.getState>;
 const viewChanged = (a: St, b: St) =>
-  a.selectedTrailId !== b.selectedTrailId || a.selectedPoiId !== b.selectedPoiId || a.tab !== b.tab || a.nearGroup !== b.nearGroup || a.start !== b.start || a.radiusKm !== b.radiusKm || a.regionId !== b.regionId || a.mode !== b.mode || !!a.hike !== !!b.hike;
+  a.selectedTrailId !== b.selectedTrailId || a.selectedPoiId !== b.selectedPoiId || a.tab !== b.tab || a.nearGroup !== b.nearGroup || a.start !== b.start || a.radiusKm !== b.radiusKm || a.regionId !== b.regionId || a.mode !== b.mode || !!a.hike !== !!b.hike || a.pins !== b.pins;
 
 let cloudHost: CloudHost | null = null;
 let cloudTimer: number | null = null;

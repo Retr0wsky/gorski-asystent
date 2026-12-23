@@ -105,6 +105,7 @@ export function Icon({ d, size = 22 }: { d: string; size?: number }) {
 }
 
 export const IC = {
+  pinned: 'M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6',
   pin: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   gps: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   mountain: 'M3 20l6-14 4 8 3-5 5 11z',

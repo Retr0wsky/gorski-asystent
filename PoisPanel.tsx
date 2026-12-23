@@ -18,7 +18,9 @@ const GROUPS: { id: NearGroup; label: string; icon: string; empty: string; ph: s
   { id: 'sight', label: 'Atrakcje', icon: IC.star, empty: 'Brak ciekawych miejsc w tym obszarze.', ph: 'Szukaj szczytu, zamku, wodospadu…' },
   { id: 'parking', label: 'Parkingi', icon: IC.car, empty: 'Brak parkingów w tym obszarze.', ph: 'Szukaj parkingu…' },
   { id: 'stay', label: 'Noclegi', icon: IC.bed, empty: 'Brak noclegów w tym obszarze.', ph: 'Szukaj hotelu, pensjonatu…' },
+  { id: 'pinned', label: 'Przypięte', icon: IC.pinned, empty: '', ph: '' },
 ];
+const GROUP_ICON: Record<Poi['group'], string> = { food: IC.food, sight: IC.star, parking: IC.car, stay: IC.bed };
 
 export default function PoisPanel() {
   const s = useCalmStore();
@@ -31,7 +33,8 @@ export default function PoisPanel() {
   const visited = useLiveQuery(() => db.visits.where('type').equals('place').toArray(), []) ?? [];
   const visitedIds = new Set(visited.map((v) => v.refId));
 
-  const all = useMemo(() => s.pois.filter((p) => p.group === group), [s.pois, group]);
+  const pinned = group === 'pinned';
+  const all = useMemo(() => (pinned ? s.pins : s.pois.filter((p) => p.group === group)), [s.pois, s.pins, group]);
   const kinds = useMemo(() => Array.from(new Set(all.map((p) => p.kind))).sort(), [all]);
   const list = useMemo(() => {
     let l = all.map((p) => ({ p, d: origin ? haversine(origin, [p.lat, p.lon]) : 0 }));
@@ -40,10 +43,10 @@ export default function PoisPanel() {
       const n = q.toLowerCase();
       l = l.filter((x) => x.p.name.toLowerCase().includes(n));
     }
-    return l.sort((a, b) => a.d - b.d).slice(0, 250);
+    return pinned ? l : l.sort((a, b) => a.d - b.d).slice(0, 250);
   }, [all, kind, q, origin?.[0], origin?.[1]]);
 
-  const sel = s.pois.find((p) => p.id === s.selectedPoiId && p.group === group);
+  const sel = pinned ? s.pins.find((p) => p.id === s.selectedPoiId) : s.pois.find((p) => p.id === s.selectedPoiId && p.group === group);
   if (sel) return <PoiDetail p={sel} visited={visitedIds.has(sel.id)} />;
   const noStart = s.mode === 'plan' && !s.start;
   const ro = s.mode === 'viewer';
@@ -62,8 +65,12 @@ export default function PoisPanel() {
           </button>
         ))}
       </div>
-      <OutsideBox />
-      {noStart ? (
+      {pinned ? (
+        <PinnedIntro />
+      ) : (
+        <OutsideBox />
+      )}
+      {pinned ? null : noStart ? (
         <StartChoices />
       ) : (
         !s.outside && (
@@ -88,13 +95,13 @@ export default function PoisPanel() {
           </>
         )
       )}
-      {!s.loading && !list.length && !s.outside && !noStart && <Empty>{g.empty}</Empty>}
+      {!pinned && !s.loading && !list.length && !s.outside && !noStart && <Empty>{g.empty}</Empty>}
       <ul className="cards">
         {list.map(({ p, d }) => (
           <li key={p.id}>
             <button className="pcard" onClick={() => s.selectPoi(p.id)}>
               <span className={'pic g-' + p.group}>
-                <Icon d={g.icon} size={18} />
+                <Icon d={GROUP_ICON[p.group]} size={18} />
               </span>
               <span className="tmain">
                 <b className="tname">
@@ -112,6 +119,36 @@ export default function PoisPanel() {
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Nagłówek zakładki „Przypięte”: miejsce startu + wyjaśnienie */
+function PinnedIntro() {
+  const s = useCalmStore();
+  const ro = s.mode === 'viewer';
+  const st = s.start && s.start.kind !== 'region' ? s.start : null;
+  return (
+    <>
+      {st && (
+        <button className="pcard start-card" onClick={() => s.setFocus(st.lat, st.lon, 16)}>
+          <span className="pic g-start">
+            <Icon d={st.kind === 'parking' ? IC.car : st.kind === 'stay' ? IC.bed : IC.pin} size={18} />
+          </span>
+          <span className="tmain">
+            <small className="muted">Miejsce startu{ro ? ' admina' : ''}</small>
+            <b className="tname">{st.label}</b>
+          </span>
+          <Icon d={IC.map} size={20} />
+        </button>
+      )}
+      {!s.pins.length && (
+        <p className="hint">
+          {ro
+            ? 'Admin nie przypiął jeszcze żadnych miejsc.'
+            : 'Otwórz knajpę, atrakcję, parking albo nocleg i kliknij „Przypnij”. Przypięte miejsca są zawsze widoczne na mapie – także u osób oglądających podgląd sesji.'}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -154,6 +191,12 @@ function PoiDetail({ p, visited }: { p: Poi; visited: boolean }) {
         {origin ? ` · ${fmtKm(haversine(origin, [p.lat, p.lon]))} od startu` : ''}
       </p>
       <div className="act-row">
+        {s.mode !== 'viewer' && (
+          <button className={'act' + (s.pins.some((x) => x.id === p.id) ? ' done' : '')} onClick={() => s.togglePin(p)}>
+            <Icon d={IC.pinned} size={20} />
+            <span>{s.pins.some((x) => x.id === p.id) ? 'Przypięte ✓' : 'Przypnij'}</span>
+          </button>
+        )}
         {s.mode !== 'viewer' && (
           <button className={'act' + (visited ? ' done' : '')} onClick={toggleVisited}>
             <Icon d={IC.check} size={20} />

@@ -9,7 +9,7 @@ import { OutsideMountains, setOverpassStatus, estimateMinutes, areaKey, loadArea
 
 export type Mode = 'live' | 'plan' | 'viewer';
 export type Tab = 'trails' | 'near' | 'history' | 'more';
-export type NearGroup = 'food' | 'sight' | 'parking' | 'stay';
+export type NearGroup = 'food' | 'sight' | 'parking' | 'stay' | 'pinned';
 export type Snap = 'peek' | 'half' | 'full';
 export interface MapHits {
   lat: number;
@@ -119,6 +119,9 @@ interface State {
   /** podgląd sesji: true = pokazuję to, co ogląda gospodarz; false = przeglądam sam */
   viewerFollow: boolean;
   setViewerFollow: (b: boolean) => void;
+  /** miejsca przypięte do planu dnia (widać je też w podglądzie sesji) */
+  pins: Poi[];
+  togglePin: (p: Poi) => void;
   setFilters: (f: Partial<Filters>) => void;
   setFocus: (lat: number, lon: number, zoom?: number) => void;
   startHike: (trail: Trail, reverse?: boolean) => Promise<void>;
@@ -175,6 +178,12 @@ export const useStore = create<State>()(
       mapHits: null,
       viewerFollow: true,
       setViewerFollow: (viewerFollow) => set({ viewerFollow }),
+      pins: [],
+      togglePin: (p) => {
+        const has = get().pins.some((x) => x.id === p.id);
+        if (has && get().nearGroup === 'pinned' && get().selectedPoiId === p.id) set({ selectedPoiId: null });
+        set({ pins: has ? get().pins.filter((x) => x.id !== p.id) : [...get().pins, { id: p.id, lat: p.lat, lon: p.lon, name: p.name, group: p.group, kind: p.kind, tags: p.tags }] });
+      },
       filters: { maxKm: 0, diff: [1, 2, 3, 4], freeOnly: false },
       hike: null,
       focus: null,
@@ -453,7 +462,7 @@ export const useStore = create<State>()(
       // w podglądzie cudzej sesji nie nadpisujemy własnych ustawień tego urządzenia
       partialize: (s) => {
         if (s.mode === 'viewer') return ownSaved;
-        ownSaved = { mode: s.mode, regionId: s.regionId, start: s.start, radiusKm: s.radiusKm, filters: s.filters, hike: s.hike };
+        ownSaved = { mode: s.mode, regionId: s.regionId, start: s.start, radiusKm: s.radiusKm, filters: s.filters, hike: s.hike, pins: s.pins };
         return ownSaved;
       },
     },

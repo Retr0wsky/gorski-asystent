@@ -12,12 +12,14 @@ import { sheetInset } from './BottomSheet';
 import { Diff } from './ui';
 
 const GROUP_COLOR: Record<Poi['group'], string> = { food: '#b5541c', sight: '#6a3fa0', parking: '#1d5fc4', stay: '#0f7a6c' };
+const PIN_GLYPH: Record<Poi['group'], string> = { food: '🍴', sight: '★', parking: 'P', stay: '⌂' };
 const GROUP_OF: Record<Poi['group'], NearGroup> = { food: 'food', sight: 'sight', parking: 'parking', stay: 'stay' };
 
-export const pin = (label: string, color: string, big = false) =>
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+export const pin = (label: string, color: string, big = false, caption?: string) =>
   L.divIcon({
     className: 'pin-wrap',
-    html: `<div class="pin${big ? ' big' : ''}" style="--c:${color}"><span>${label}</span></div>`,
+    html: `<div class="pin${big ? ' big' : ''}" style="--c:${color}"><span>${label}</span></div>${caption ? `<div class="pin-cap">${esc(caption)}</div>` : ''}`,
     iconSize: big ? [34, 42] : [26, 32],
     iconAnchor: big ? [17, 40] : [13, 30],
   });
@@ -107,7 +109,8 @@ function Clicks() {
       const tol = L.Browser.mobile ? 22 : 12; // palec jest grubszy niż kursor
       const p = e.containerPoint;
       const b = L.latLngBounds(map.containerPointToLatLng([p.x - 60, p.y - 60]), map.containerPointToLatLng([p.x + 60, p.y + 60]));
-      const pois = visiblePoisOf(s)
+      const pinIds = new Set(s.pins.map((x) => x.id));
+      const pois = [...s.pins, ...visiblePoisOf(s).filter((x) => !pinIds.has(x.id))]
         .map((x) => ({ x, d: p.distanceTo(map.latLngToContainerPoint([x.lat, x.lon])) }))
         .filter((h) => h.d <= tol)
         .sort((a, c) => a.d - c.d);
@@ -144,12 +147,13 @@ function openPoi(p: Poi) {
   const s = useStore.getState();
   s.setMapHits(null);
   s.setTab('near');
-  s.setNearGroup(GROUP_OF[p.group]);
+  s.setNearGroup(s.pins.some((x) => x.id === p.id) && (s.nearGroup === 'pinned' || !s.pois.some((x) => x.id === p.id)) ? 'pinned' : GROUP_OF[p.group]);
   s.selectPoi(p.id, false);
   if (s.sheet === 'peek') s.setSheet('half');
 }
 
 function visiblePoisOf(s: ReturnType<typeof useStore.getState>): Poi[] {
+  if (s.tab === 'near' && s.nearGroup === 'pinned') return [];
   if (s.tab === 'near') return s.pois.filter((p) => p.group === s.nearGroup || p.kind === 'Schronisko').slice(0, 800);
   // przy szlakach: schroniska zawsze, a wybrane miejsce też
   return s.pois.filter((p) => p.kind === 'Schronisko').slice(0, 300);
@@ -346,7 +350,7 @@ export default function MapView() {
   const origin = originOf(s);
   const region = regionById(s.regionId);
   const initial: [number, number] = s.start ? [s.start.lat, s.start.lon] : s.gps ? [s.gps.lat, s.gps.lon] : region ? bboxCenter(region.bbox) : [49.3, 19.95];
-  const selPoi = s.pois.find((p) => p.id === s.selectedPoiId);
+  const selPoi = s.pois.find((p) => p.id === s.selectedPoiId) ?? s.pins.find((p) => p.id === s.selectedPoiId);
   const visiblePois = useMemo(() => visiblePoisOf(s), [s.pois, s.tab, s.nearGroup]);
   const base = savedBase();
 
@@ -388,9 +392,14 @@ export default function MapView() {
           pathOptions={{ color: '#fff', weight: 2, fillColor: GROUP_COLOR[p.group], fillOpacity: 0.95 }}
         />
       ))}
+      {s.pins.map((p) =>
+        p.id === s.selectedPoiId || (s.start && Math.abs(s.start.lat - p.lat) < 1e-6 && Math.abs(s.start.lon - p.lon) < 1e-6) ? null : (
+          <Marker key={'pin' + p.id} position={[p.lat, p.lon]} icon={pin(PIN_GLYPH[p.group], GROUP_COLOR[p.group], false, p.name)} interactive={false} zIndexOffset={500} />
+        ),
+      )}
       {selPoi && <Marker position={[selPoi.lat, selPoi.lon]} icon={pin('•', GROUP_COLOR[selPoi.group], true)} interactive={false} />}
 
-      {s.start && s.start.kind !== 'region' && <Marker position={[s.start.lat, s.start.lon]} icon={pin(s.start.kind === 'parking' ? 'P' : 'S', '#d7261e', true)} interactive={false} />}
+      {s.start && s.start.kind !== 'region' && <Marker position={[s.start.lat, s.start.lon]} icon={pin(s.start.kind === 'parking' ? 'P' : 'S', '#d7261e', true, s.start.kind === 'gps' || s.start.kind === 'map' ? undefined : s.start.label)} interactive={false} zIndexOffset={800} />}
       <GpsMarker />
       {s.area?.kind === 'around' && origin && !s.hike && (
         <Circle center={s.area.center} radius={s.area.radiusM!} interactive={false} pathOptions={{ color: '#1d2a24', weight: 1.5, dashArray: '4 6', fill: false }} />

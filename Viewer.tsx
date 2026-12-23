@@ -21,6 +21,7 @@ export function exitViewer() {
     regionId: o.regionId ?? null,
     radiusKm: o.radiusKm ?? 6,
     hike: o.hike ?? null,
+    pins: (o.pins as ReturnType<typeof S>['pins']) ?? [],
     gps: null,
     area: null,
     trails: [],
@@ -136,7 +137,7 @@ function syncView(s: Snapshot, force: boolean, last: { current: string }) {
   if ((st.tab === 'history' || st.tab === 'more') && v.tab !== 'history') return;
   const key = JSON.stringify([v.tab, v.nearGroup, v.trailId, v.poi?.id]);
   const trailReady = !v.trailId || st.trails.some((t) => t.id === v.trailId);
-  const poiReady = !v.poi || st.pois.some((p) => p.id === v.poi!.id);
+  const poiReady = !v.poi || st.pois.some((p) => p.id === v.poi!.id) || (v.nearGroup === 'pinned' && st.pins.some((p) => p.id === v.poi!.id));
   if (!force && key === last.current && trailReady && poiReady) return;
   // czekamy, aż wczytają się dane obszaru
   if (!trailReady || !poiReady) {
@@ -184,7 +185,7 @@ export function ViewerSync() {
 
   // wejście w podgląd: własne przejście tego urządzenia nie może się mieszać z cudzym
   useEffect(() => {
-    useStore.setState({ hike: null, selectedTrailId: null, selectedPoiId: null, overlay: null, viewerFollow: true, startOpen: false });
+    useStore.setState({ hike: null, pins: [], selectedTrailId: null, selectedPoiId: null, overlay: null, viewerFollow: true, startOpen: false });
     // klik widza w trybie śledzenia = przejście na samodzielne przeglądanie
     return useStore.subscribe((a, b) => {
       if (applying || !a.viewerFollow) return;
@@ -196,6 +197,8 @@ export function ViewerSync() {
   useEffect(() => {
     if (!snap) return;
     // pozycja gospodarza (niebieska kropka)
+    // pinezki gospodarza – widoczne na mapie i w zakładce „Przypięte”
+    if (snap.pins && snap.pins !== S().pins) useStore.setState({ pins: snap.pins });
     if (snap.gps) useStore.setState({ gps: { lat: snap.gps.lat, lon: snap.gps.lon, acc: snap.gps.acc, ts: snap.gps.ts } });
     syncArea(snap);
     if (S().viewerFollow) {
