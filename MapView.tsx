@@ -245,42 +245,18 @@ function useZoomWidth(): number {
   return z <= 10 ? 2.5 : z <= 11 ? 3 : z <= 12 ? 3.5 : z <= 13 ? 4.5 : z <= 14 ? 5 : 6;
 }
 
-const BASE_KEY = 'ga-base-v2';
-const OVER_KEY = 'ga-waymarked';
-const savedBase = () => {
-  // bez internetu – mapa turystyczna, bo to ją zapisują paczki offline
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'topo';
-  try {
-    return localStorage.getItem(BASE_KEY) || 'ulice';
-  } catch {
-    return 'ulice';
-  }
-};
-const savedOverlay = () => {
-  try {
-    return localStorage.getItem(OVER_KEY) === '1';
-  } catch {
-    return false;
-  }
-};
-function RememberLayers() {
-  // zapamiętujemy tylko wybór użytkownika, nie dodanie warstwy przy starcie mapy
-  const [since] = useState(() => Date.now());
-  const user = () => Date.now() - since > 1500;
-  useMapEvents({
-    baselayerchange: (e) => {
-      if (!user()) return;
-      try {
-        localStorage.setItem(BASE_KEY, e.name === 'Mapa turystyczna' ? 'topo' : 'ulice');
-      } catch {
-        /* */
-      }
-    },
-    overlayadd: () => user() && localStorage.setItem(OVER_KEY, '1'),
-    overlayremove: () => user() && localStorage.setItem(OVER_KEY, '0'),
-  });
-  return null;
+// stare zapamiętane warstwy z poprzednich wersji – już nie używane
+try {
+  localStorage.removeItem('ga-base');
+  localStorage.removeItem('ga-base-v2');
+  localStorage.removeItem('ga-waymarked');
+} catch {
+  /* */
 }
+// Zawsze startujemy z mapą ulic (web, telefon, APK). Wyjątek: brak internetu –
+// wtedy mapa turystyczna, bo to ją zapisują paczki offline.
+const savedBase = () => (typeof navigator !== 'undefined' && navigator.onLine === false ? 'topo' : 'ulice');
+const savedOverlay = () => false;
 
 /** Szlaki: obwódka + kolor, wspólne odcinki obok siebie */
 function TrailLines() {
@@ -352,7 +328,7 @@ export default function MapView() {
   const initial: [number, number] = s.start ? [s.start.lat, s.start.lon] : s.gps ? [s.gps.lat, s.gps.lon] : region ? bboxCenter(region.bbox) : [49.3, 19.95];
   const selPoi = s.pois.find((p) => p.id === s.selectedPoiId) ?? s.pins.find((p) => p.id === s.selectedPoiId);
   const visiblePois = useMemo(() => visiblePoisOf(s), [s.pois, s.tab, s.nearGroup]);
-  const base = savedBase();
+  const [base] = useState(savedBase);
 
   return (
     <MapContainer center={initial} zoom={region && !s.start ? 11 : 13} className={'map' + (s.picking ? ' picking' : '')} preferCanvas zoomControl={false} attributionControl>
@@ -370,7 +346,6 @@ export default function MapView() {
       <Focus />
       <Clicks />
       <Fabs />
-      <RememberLayers />
 
       <TrailLines />
       {s.overlay && (
