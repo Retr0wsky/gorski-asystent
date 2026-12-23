@@ -49,37 +49,54 @@ export default function WeatherCard({ point, maxElev, minutes, regionId }: { poi
       {fc === null && <p className="muted">Prognoza niedostępna (brak internetu?).</p>}
       {d && (
         <>
-          <div className="wx-head">
-            <span className="wx-icon" aria-hidden>
+          <div className="wx-sum">
+            <span className="wx-big" aria-hidden>
               {codeInfo(d.code).icon}
             </span>
-            <div>
-              <b>{codeInfo(d.code).label}</b>
-              <small className="muted">
-                {' '}
-                na wysokości {Math.round(fc!.elevation)} m · {Math.round(d.tMin)}…{Math.round(d.tMax)}°C · porywy do {Math.round(d.gustMax)} km/h · opady {d.rainProb}%
-              </small>
-              <small className="muted block">
-                Wschód {d.sunrise.slice(11, 16)} · zachód {d.sunset.slice(11, 16)}
-              </small>
+            <div className="wx-main">
+              <b className="wx-label">{codeInfo(d.code).label}</b>
+              <span className="wx-temp">
+                {Math.round(d.tMin)}…{Math.round(d.tMax)}°C
+              </span>
             </div>
           </div>
-          <div className="hours scroll">
+          <div className="wx-chips">
+            <span title="porywy wiatru">💨 do {Math.round(d.gustMax)} km/h</span>
+            <span title="szansa opadów">💧 {d.rainProb}%</span>
+            <span title="wschód i zachód słońca">
+              ☀ {d.sunrise.slice(11, 16)}–{d.sunset.slice(11, 16)}
+            </span>
+            <span title="prognoza dla wysokości">⛰ {Math.round(fc!.elevation)} m</span>
+          </div>
+
+          <div className="wx-hours" role="list" aria-label="Prognoza godzinowa">
             {d.hours
               .filter((h) => +h.t.slice(11, 13) >= 6 && +h.t.slice(11, 13) <= 21)
-              .map((h) => (
-                <div key={h.t} className={'hr' + (h.code >= 95 ? ' storm' : '')}>
-                  <small>{h.t.slice(11, 13)}</small>
-                  <span aria-hidden>{codeInfo(h.code).icon}</span>
-                  <b>{Math.round(h.temp)}°</b>
-                  <small>{Math.round(h.gust)}</small>
-                  <i style={{ height: `${Math.min(100, h.rainProb)}%` }} title={`opady ${h.rainProb}%`} />
-                </div>
-              ))}
+              .map((h) => {
+                const hm = +h.t.slice(11, 13) * 60;
+                const inTrip = hm + 59 >= startMin && hm <= startMin + minutes;
+                return (
+                  <div key={h.t} role="listitem" className={'wh' + (inTrip ? ' trip' : '') + (h.code >= 95 ? ' storm' : '')}>
+                    <span className="wh-t">{h.t.slice(11, 13)}:00</span>
+                    <span className="wh-i" aria-hidden>
+                      {codeInfo(h.code).icon}
+                    </span>
+                    <b className="wh-temp">{Math.round(h.temp)}°</b>
+                    <span className="wh-w">💨{Math.round(h.gust)}</span>
+                    <span className="wh-r" title={`opady ${h.rainProb}%`}>
+                      <i style={{ width: `${Math.min(100, h.rainProb)}%` }} />
+                      <em>{h.rainProb}%</em>
+                    </span>
+                  </div>
+                );
+              })}
           </div>
-          <p className="hint">Godzina · temp. · porywy km/h · słupek = szansa opadów</p>
-          <label className="row">
-            <span>Planowany start</span>
+          <p className="wx-legend">
+            <span className="lg-trip" /> godziny Twojego przejścia · 💨 porywy km/h · pasek = szansa opadów
+          </p>
+
+          <div className="wx-start">
+            <label htmlFor="wx-start">Start</label>
             <input
               type="time"
               id="wx-start"
@@ -88,10 +105,13 @@ export default function WeatherCard({ point, maxElev, minutes, regionId }: { poi
                 const [hh, mm] = e.target.value.split(':').map(Number);
                 if (!isNaN(hh)) setStart(hh * 60 + (mm || 0));
               }}
-              style={{ width: 'auto' }}
             />
-            <small className="muted">przejście ~{fmtDuration(minutes)}</small>
-          </label>
+            <span className="muted">
+              → koniec ok. {String(Math.floor((startMin + minutes) / 60) % 24).padStart(2, '0')}:{String(Math.round(startMin + minutes) % 60).padStart(2, '0')}
+              <br />
+              <small>przejście ~{fmtDuration(minutes)}</small>
+            </span>
+          </div>
           <ul className="warns">
             {warningsFor(d, maxElev, startMin, minutes).map((w, i) => (
               <li key={i} className={'w-' + w.level}>
